@@ -344,6 +344,20 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
         val hlsUrl = asset["URL"]?.jsonPrimitive?.content
             ?: return ResolveResult.Unavailable("No HLS URL in asset")
 
+        val mediaRes = runCatching { host.http(HttpRequest(url = hlsUrl, headers = headers)) }.getOrNull()
+        val mediaText = mediaRes?.text ?: ""
+        val keyPair = AppleHlsHelper.legacyKey(mediaText)
+        val (streamUrl, keyUri, initDataList) = if (keyPair != null) {
+            val (kUri, keyId) = keyPair
+            val pssh = AppleHlsHelper.psshFor(keyId)
+            val rewritten = AppleHlsHelper.rewriteLegacy(mediaText, hlsUrl, kUri, pssh)
+            val dataUri = "data:application/vnd.apple.mpegurl;base64," +
+                Base64.getEncoder().encodeToString(rewritten.toByteArray())
+            Triple(dataUri, kUri, listOf(pssh))
+        } else {
+            Triple(hlsUrl, hlsUrl, emptyList())
+        }
+
         val license = LicenseServer { challenge ->
             val licBody = buildJsonObject {
                 put("adamId", matched.id)
@@ -351,7 +365,7 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
                 put("isLibrary", false)
                 put("key-system", "com.widevine.alpha")
                 put("streaming-request-type", 1)
-                put("uri", hlsUrl)
+                put("uri", keyUri)
             }.toString().toByteArray()
             val licRes = host.http(
                 HttpRequest(
@@ -369,10 +383,10 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
 
         return ResolveResult.Found(
             SourceStream(
-                url = hlsUrl,
+                url = streamUrl,
                 format = StreamFormat.Hls,
                 headers = headers,
-                drm = StreamDrm.Widevine(license = license, initData = emptyList()),
+                drm = StreamDrm.Widevine(license = license, initData = initDataList),
                 sourceLabel = "Apple Music",
                 qualityLabel = tier.label,
                 matched = matched,
@@ -435,4 +449,79 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
         const val KEY_TIER_4 = "tier_4"
         const val KEY_TIER_5 = "tier_5"
     }
+}
+
+private object AppleHlsHelper {
+    private const val WIDEVINE_KEY_FORMAT = "urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"
+    private val WIDEVINE_SYSTEM_ID = byteArrayOf(
+        0xed.toByte(), 0xef.toByte(), 0x8b.toByte(), 0xa9.toByte(), 0x79, 0xd6.toByte(), 0x4a, 0xce.toByte(),
+        0xa3.toByte(), 0xc8.toByte(), 0x27, 0xdc.toByte(), 0xd5.toByte(), 0x1d, 0x21, 0xed.toByte(),
+    )
+
+    fun legacyKey(media: String): Pair<String, ByteArray>? {
+        val line = media.lines().firstOrNull { l ->
+            l.startsWith("#EXT-X-KEY") &&
+                (attribute(l, "KEYFORMAT") == WIDEVINE_KEY_FORMAT || attribute(l, "URI")?.startsWith("data:") == true)
+        } ?: return null
+        val uri = attribute(line, "URI") ?: return null
+        val payload = runCatching { Base64.getDecoder().decode(uri.substringAfter(',')) }.getOrNull() ?: return null
+        val keyId = when {
+            payload.size == 16 -> payload
+            payload.size > 32 -> keyIdOf(payload)
+            else -> return null
+        }
+        return uri to keyId
+    }
+
+    fun psshFor(keyId: ByteArray): ByteArray {
+        val data = byteArrayOf(0x08, 0x01, 0x12, keyId.size.toByte()) + keyId
+        val size = 32 + data.size
+        return java.nio.ByteBuffer.allocate(size)
+            .putInt(size)
+            .put("pssh".toByteArray())
+            .putInt(0)
+            .put(WIDEVINE_SYSTEM_ID)
+            .putInt(data.size)
+            .put(data)
+            .array()
+    }
+
+    fun rewriteLegacy(media: String, base: String, keyUri: String, pssh: ByteArray): String {
+        val psshUri = "data:text/plain;base64," + Base64.getEncoder().encodeToString(pssh)
+        return media.lines().mapNotNull { line ->
+            when {
+                line.startsWith("#EXT-X-KEY") -> {
+                    if (attribute(line, "URI") != keyUri) null
+                    else """#EXT-X-KEY:METHOD=${playerMethod(attribute(line, "METHOD"))},URI="$psshUri",KEYFORMAT="$WIDEVINE_KEY_FORMAT",KEYFORMATVERSIONS="1""""
+                }
+                line.startsWith("#EXT-X-MAP") -> {
+                    val uri = attribute(line, "URI")
+                    if (uri == null) line else line.replace("URI=\"$uri\"", "URI=\"${resolve(base, uri)}\"")
+                }
+                line.isNotBlank() && !line.startsWith("#") -> resolve(base, line.trim())
+                else -> line
+            }
+        }.joinToString("\n")
+    }
+
+    private fun playerMethod(method: String?): String = when (method) {
+        "SAMPLE-AES", "SAMPLE-AES-CENC", "SAMPLE-AES-CTR" -> method
+        else -> "SAMPLE-AES-CTR"
+    }
+
+    private fun keyIdOf(pssh: ByteArray): ByteArray {
+        val dataStart = 32
+        for (i in dataStart until pssh.size - 17) {
+            if (pssh[i] == 0x12.toByte() && pssh[i + 1] == 0x10.toByte()) return pssh.copyOfRange(i + 2, i + 18)
+        }
+        return pssh.copyOfRange(minOf(dataStart, pssh.size), pssh.size)
+    }
+
+    private fun attribute(line: String, name: String): String? {
+        val match = Regex("""(?:^|[:,])$name=("([^"]*)"|[^,]*)""").find(line) ?: return null
+        return match.groupValues[2].ifEmpty { match.groupValues[1] }
+    }
+
+    private fun resolve(base: String, uri: String): String =
+        if (uri.startsWith("http")) uri else base.substringBeforeLast('/') + "/" + uri
 }
