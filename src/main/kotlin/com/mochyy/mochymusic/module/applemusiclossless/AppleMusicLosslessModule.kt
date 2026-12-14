@@ -244,10 +244,11 @@ open class AppleMusicLosslessModule(
         for (tier in order) {
             val attempt = resolveTier(matched, tier)
             if (attempt is ResolveResult.Found) {
+                val label = attempt.stream.qualityLabel
                 val summary = if (tried.isEmpty()) {
-                    "${tier.label} (primary)"
+                    "$label (primary)"
                 } else {
-                    "${tier.label} (fallback after: ${tried.joinToString("; ")})"
+                    "$label (fallback after: ${tried.joinToString("; ")})"
                 }
                 report?.invoke(DiagnosticStep("Resolved Quality", true, summary))
                 return attempt
