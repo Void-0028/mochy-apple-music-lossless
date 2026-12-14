@@ -47,7 +47,7 @@ jobs:
           echo 'include(":modules:applemusic-lossless")' >> mochy/settings.gradle.kts
           echo 'include(":modules:applemusic-lossless-pack")' >> mochy/settings.gradle.kts
           cd mochy
-          ./gradlew :modules:applemusic-lossless-pack:compileMochyPackDebug --no-daemon
+          ./gradlew :modules:applemusic-lossless-pack:compileMochyPackDebug --no-daemon --no-configuration-cache
 
       - name: Publish to GitHub Release
         uses: softprops/action-gh-release@v2
