@@ -1,22 +1,33 @@
 {
   "packId": "com.mochyy.pack.applemusic.lossless",
   "name": "Apple Music Lossless & Atmos",
-  "version": "1.1.1",
-  "versionCode": 12,
+  "version": "1.2.0",
+  "versionCode": 13,
   "description": "Configurable Apple Music source module supporting Hi-Res Lossless, Lossless (ALAC), Dolby Atmos, AAC-HQ, and AAC-HE with custom priority ordering.",
   "author": "Custom",
   "moduleApiVersion": 4,
   "providers": [
     {
       "id": "applemusic-lossless",
-      "name": "Apple Music (Lossless & Atmos)",
-      "displayName": "Apple Music Lossless & Atmos",
+      "name": "Apple Music",
+      "displayName": "Apple Music",
       "description": "Streams Apple Music in Hi-Res Lossless, Lossless, Dolby Atmos, AAC-HQ, or AAC-HE in your configured priority order.",
       "entryClass": "com.mochyy.mochymusic.module.applemusiclossless.AppleMusicLosslessModule",
       "capabilities": ["audio", "search"],
       "defaultPriority": 80,
       "requiresAccount": true,
       "enabledByDefault": true
+    },
+    {
+      "id": "applemusic-clone",
+      "name": "Apple Music Clone",
+      "displayName": "Apple Music Clone",
+      "description": "Independent Apple Music source clone sharing authentication with Apple Music.",
+      "entryClass": "com.mochyy.mochymusic.module.applemusiclossless.AppleMusicCloneModule",
+      "capabilities": ["audio", "search"],
+      "defaultPriority": 75,
+      "requiresAccount": false,
+      "enabledByDefault": false
     },
     {
       "id": "applemusic-lyrics",
