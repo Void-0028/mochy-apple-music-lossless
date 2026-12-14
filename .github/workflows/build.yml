@@ -29,31 +29,30 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Build module inside Mochy-Music workspace
+      - name: Ensure debug keystore exists
+        run: |
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Compile real .mochypck inside Mochy-Music workspace
         run: |
           cp -r module mochy/modules/applemusic-lossless
+          cp -r module/pack mochy/modules/applemusic-lossless-pack
+          cp module/pack.json mochy/modules/applemusic-lossless-pack/pack.json
           echo 'include(":modules:api")' >> mochy/settings.gradle.kts
+          echo 'include(":modules:bridge")' >> mochy/settings.gradle.kts
+          echo 'include(":modules:pack")' >> mochy/settings.gradle.kts
           echo 'include(":modules:applemusic-lossless")' >> mochy/settings.gradle.kts
+          echo 'include(":modules:applemusic-lossless-pack")' >> mochy/settings.gradle.kts
           cd mochy
-          ./gradlew :modules:applemusic-lossless:build --no-daemon
-
-      - name: Package .mochypck
-        run: |
-          mkdir -p dist
-          cp module/pack.json dist/
-          cp mochy/modules/applemusic-lossless/build/libs/*.jar dist/
-          cd dist && zip -r ../applemusic-lossless.mochypck .
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: applemusic-lossless-mochypck
-          path: applemusic-lossless.mochypck
+          ./gradlew :modules:applemusic-lossless-pack:compileMochyPackDebug --no-daemon
 
       - name: Publish to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.0-${{ github.run_number }}
           name: Apple Music Lossless & Atmos v1.0.0-${{ github.run_number }}
-          files: applemusic-lossless.mochypck
+          files: mochy/modules/applemusic-lossless-pack/build/outputs/mochy-applemusic-lossless.mochypck
           generate_release_notes: true
