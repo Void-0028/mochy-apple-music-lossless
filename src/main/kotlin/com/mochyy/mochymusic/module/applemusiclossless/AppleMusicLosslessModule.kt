@@ -192,29 +192,34 @@ open class AppleMusicLosslessModule(
         return QualityPriorityResolver.resolveOrder(slots)
     }
 
-    private fun searchFirstTrack(query: TrackQuery): MatchedTrack? {
-        val storefront = setting(KEY_STOREFRONT, "us").trim().ifEmpty { "us" }
+    private fun searchCandidates(query: TrackQuery): List<MatchedTrack> {
+        val storefront = setting(KEY_STOREFRONT, "in").trim().ifEmpty { "in" }
         val q = URLEncoder.encode("${query.title} ${query.artists.joinToString(" ")}".trim(), "UTF-8")
-        val url = "https://itunes.apple.com/search?term=$q&country=$storefront&media=music&entity=song&limit=5"
-        val res = runCatching { host.http(HttpRequest(url = url)) }.getOrNull() ?: return null
-        if (res.code !in 200..299) return null
+        val url = "https://itunes.apple.com/search?term=$q&country=$storefront&media=music&entity=song&limit=6"
+        val res = runCatching { host.http(HttpRequest(url = url)) }.getOrNull() ?: return emptyList()
+        if (res.code !in 200..299) return emptyList()
 
-        val root = runCatching { json.parseToJsonElement(res.text).jsonObject }.getOrNull() ?: return null
-        val results = root["results"] as? JsonArray ?: return null
-        val obj = results.firstOrNull()?.jsonObject ?: return null
-        val id = obj["trackId"]?.jsonPrimitive?.content ?: return null
-        val title = obj["trackName"]?.jsonPrimitive?.content ?: return null
-        val artist = obj["artistName"]?.jsonPrimitive?.content ?: ""
-        val album = obj["collectionName"]?.jsonPrimitive?.content
-        val durationMs = obj["trackTimeMillis"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
-        return MatchedTrack(
-            id = id,
-            title = title,
-            artist = artist,
-            album = album,
-            durationMs = durationMs,
-            confidence = 0.9f,
-        )
+        val root = runCatching { json.parseToJsonElement(res.text).jsonObject }.getOrNull() ?: return emptyList()
+        val results = root["results"] as? JsonArray ?: return emptyList()
+        val titleNorm = query.title.lowercase().trim()
+        return results.mapNotNull { elem ->
+            val obj = elem.jsonObject
+            val id = obj["trackId"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val title = obj["trackName"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val artist = obj["artistName"]?.jsonPrimitive?.content ?: ""
+            val album = obj["collectionName"]?.jsonPrimitive?.content
+            val durationMs = obj["trackTimeMillis"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+            val explicit = obj["trackExplicitness"]?.jsonPrimitive?.content == "explicit"
+            val score = (if (title.lowercase().trim() == titleNorm) 2 else 0) + (if (explicit) 1 else 0)
+            score to MatchedTrack(
+                id = id,
+                title = title,
+                artist = artist,
+                album = album,
+                durationMs = durationMs,
+                confidence = 0.9f,
+            )
+        }.sortedByDescending { it.first }.map { it.second }.take(3)
     }
 
     override suspend fun resolve(track: TrackQuery, picks: Map<String, String>): ResolveResult =
@@ -231,8 +236,8 @@ open class AppleMusicLosslessModule(
             return ResolveResult.Unavailable("All quality tiers are disabled in module settings.")
         }
 
-        val matched = searchFirstTrack(track)
-        if (matched == null) {
+        val candidates = searchCandidates(track)
+        if (candidates.isEmpty()) {
             report?.invoke(DiagnosticStep("Resolved Quality", false, "Track not found on Apple Music"))
             return ResolveResult.NotFound("No matching Apple Music track found for '${track.title}'.")
         }
@@ -242,23 +247,31 @@ open class AppleMusicLosslessModule(
         val tried = mutableListOf<String>()
 
         for (tier in order) {
-            val attempt = resolveTier(matched, tier)
-            if (attempt is ResolveResult.Found) {
-                val label = attempt.stream.qualityLabel
+            var tierSuccess: ResolveResult.Found? = null
+            var tierReason = "Unavailable"
+            for (matched in candidates) {
+                val attempt = resolveTier(matched, tier)
+                if (attempt is ResolveResult.Found) {
+                    tierSuccess = attempt
+                    break
+                }
+                tierReason = (attempt as? ResolveResult.Unavailable)?.reason ?: "Unavailable"
+            }
+            if (tierSuccess != null) {
+                val label = tierSuccess.stream.qualityLabel
                 val summary = if (tried.isEmpty()) {
                     "$label (primary)"
                 } else {
                     "$label (fallback after: ${tried.joinToString("; ")})"
                 }
                 report?.invoke(DiagnosticStep("Resolved Quality", true, summary))
-                return attempt
+                return tierSuccess
             }
-            val reason = (attempt as? ResolveResult.Unavailable)?.reason ?: "Unavailable"
-            tried += "${tier.label}: $reason"
-            lastError = reason
+            tried += "${tier.label}: $tierReason"
+            lastError = tierReason
             if (!fallback) {
-                report?.invoke(DiagnosticStep("Resolved Quality", false, "${tier.label} failed: $reason"))
-                return attempt
+                report?.invoke(DiagnosticStep("Resolved Quality", false, "${tier.label} failed: $tierReason"))
+                return ResolveResult.Unavailable(tierReason)
             }
         }
 
