@@ -63,7 +63,7 @@ open class AppleMusicLosslessModule(
 
     override fun attach(host: ModuleHost) {
         this.host = host
-        setting(KEY_MEDIA_USER_TOKEN).takeIf { it.isNotBlank() }?.let { AppleTokenBridge.userToken = it }
+        setting(KEY_MEDIA_USER_TOKEN).takeIf { it.isNotBlank() }?.let { AppleTokenBridge.saveUserToken(host, it) }
         setting(KEY_DEV_TOKEN).takeIf { it.isNotBlank() }?.let { AppleTokenBridge.devToken = it }
     }
 
@@ -89,7 +89,7 @@ open class AppleMusicLosslessModule(
 
     override fun accountState(): AccountState {
         if (!isHead) return super<SourceModule>.accountState()
-        val token = setting(KEY_MEDIA_USER_TOKEN).trim().ifEmpty { AppleTokenBridge.userToken }
+        val token = setting(KEY_MEDIA_USER_TOKEN).trim().ifEmpty { AppleTokenBridge.loadUserToken(host) }
         return if (token.isNotEmpty()) AccountState.SignedIn("Apple Music Connected") else AccountState.SignedOut
     }
 
