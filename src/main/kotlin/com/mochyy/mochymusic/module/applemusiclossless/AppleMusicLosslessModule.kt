@@ -65,10 +65,17 @@ open class AppleMusicLosslessModule(
         this.host = host
         setting(KEY_MEDIA_USER_TOKEN).takeIf { it.isNotBlank() }?.let { AppleTokenBridge.saveUserToken(host, it) }
         setting(KEY_DEV_TOKEN).takeIf { it.isNotBlank() }?.let { AppleTokenBridge.devToken = it }
+        setting(KEY_WRAPPER_AUTH).takeIf { it.isNotBlank() }?.let { AppleTokenBridge.saveWrapperAuth(host, it) }
+        setting(KEY_WRAPPER_URL).takeIf { it.isNotBlank() }?.let { AppleTokenBridge.saveWrapperUrl(host, it) }
     }
 
     override fun onFields(values: Map<String, String>) {
         fieldValues = values
+        if (::host.isInitialized) {
+            values[KEY_MEDIA_USER_TOKEN]?.takeIf { it.isNotBlank() }?.let { AppleTokenBridge.saveUserToken(host, it) }
+            values[KEY_WRAPPER_AUTH]?.takeIf { it.isNotBlank() }?.let { AppleTokenBridge.saveWrapperAuth(host, it) }
+            values[KEY_WRAPPER_URL]?.takeIf { it.isNotBlank() }?.let { AppleTokenBridge.saveWrapperUrl(host, it) }
+        }
     }
 
     private fun setting(key: String, fallback: String = ""): String =
@@ -258,10 +265,14 @@ open class AppleMusicLosslessModule(
     }
 
     private fun resolveTier(matched: MatchedTrack, tier: QualityTier): ResolveResult {
-        val wrapperUrl = setting(KEY_WRAPPER_URL, "https://g61-nuvio-beta.hf.space").trim().trimEnd('/')
+        val wrapperUrl = setting(KEY_WRAPPER_URL)
+            .ifEmpty { AppleTokenBridge.loadWrapperUrl(host) }
+            .ifEmpty { DEFAULT_WRAPPER_URL }
+            .trim()
+            .trimEnd('/')
         val token = setting(KEY_MEDIA_USER_TOKEN).trim().ifEmpty { AppleTokenBridge.loadUserToken(host) }
-        val auth = setting(KEY_WRAPPER_AUTH).trim()
-        val storefront = setting(KEY_STOREFRONT, "us").trim().ifEmpty { "us" }
+        val auth = setting(KEY_WRAPPER_AUTH).trim().ifEmpty { AppleTokenBridge.loadWrapperAuth(host) }
+        val storefront = setting(KEY_STOREFRONT, "in").trim().ifEmpty { "in" }
 
         if (wrapperUrl.isNotEmpty()) {
             val headers = buildMap {
@@ -438,7 +449,7 @@ open class AppleMusicLosslessModule(
             )
         )
 
-        val token = setting(KEY_MEDIA_USER_TOKEN).trim()
+        val token = setting(KEY_MEDIA_USER_TOKEN).trim().ifEmpty { AppleTokenBridge.loadUserToken(host) }
         report(
             DiagnosticStep(
                 name = "Apple Music Token",
@@ -447,8 +458,12 @@ open class AppleMusicLosslessModule(
             )
         )
 
-        val wrapperUrl = setting(KEY_WRAPPER_URL, "https://g61-nuvio-beta.hf.space").trim().trimEnd('/')
-        val auth = setting(KEY_WRAPPER_AUTH).trim()
+        val wrapperUrl = setting(KEY_WRAPPER_URL)
+            .ifEmpty { AppleTokenBridge.loadWrapperUrl(host) }
+            .ifEmpty { DEFAULT_WRAPPER_URL }
+            .trim()
+            .trimEnd('/')
+        val auth = setting(KEY_WRAPPER_AUTH).trim().ifEmpty { AppleTokenBridge.loadWrapperAuth(host) }
         val wrapperOk = if (wrapperUrl.isEmpty()) {
             false
         } else {
@@ -468,6 +483,7 @@ open class AppleMusicLosslessModule(
 
     companion object {
         const val ID = "applemusic-lossless"
+        const val DEFAULT_WRAPPER_URL = "https://g61-nuvio-beta.hf.space"
         const val KEY_WRAPPER_URL = "wrapper_url"
         const val KEY_WRAPPER_AUTH = "wrapper_auth"
         const val KEY_MEDIA_USER_TOKEN = "media_user_token"
