@@ -4,6 +4,7 @@ import com.mochyy.mochymusic.module.AccountState
 import com.mochyy.mochymusic.module.DiagnosticStep
 import com.mochyy.mochymusic.module.FieldKind
 import com.mochyy.mochymusic.module.HttpRequest
+import com.mochyy.mochymusic.module.LicenseServer
 import com.mochyy.mochymusic.module.MatchedTrack
 import com.mochyy.mochymusic.module.ModuleChoice
 import com.mochyy.mochymusic.module.ModuleFeature
@@ -16,14 +17,19 @@ import com.mochyy.mochymusic.module.ResolveResult
 import com.mochyy.mochymusic.module.SignInSpec
 import com.mochyy.mochymusic.module.SourceModule
 import com.mochyy.mochymusic.module.SourceStream
+import com.mochyy.mochymusic.module.StreamDrm
 import com.mochyy.mochymusic.module.StreamFormat
 import com.mochyy.mochymusic.module.StreamOption
 import com.mochyy.mochymusic.module.TrackQuery
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import java.net.URLEncoder
+import java.util.Base64
 
 /**
  * Standalone Mochy Music source module for Apple Music supporting:
@@ -79,6 +85,12 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
     }
 
     override fun onSignInHeader(name: String, value: String, url: String): Boolean {
+        if (name.equals("authorization", ignoreCase = true)) {
+            val token = value.trim().removePrefix("Bearer ").removePrefix("bearer ").trim()
+            if (token.startsWith("eyJ")) {
+                host.storage.set(KEY_DEV_TOKEN, token)
+            }
+        }
         if (name.equals("media-user-token", ignoreCase = true) && value.isNotBlank()) {
             host.storage.set(KEY_MEDIA_USER_TOKEN, value.trim())
             return true
@@ -234,55 +246,137 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
 
     private fun resolveTier(matched: MatchedTrack, tier: QualityTier): ResolveResult {
         val wrapperUrl = setting(KEY_WRAPPER_URL).trim().trimEnd('/')
-        if (wrapperUrl.isEmpty()) {
-            return ResolveResult.Unavailable("Wrapper Server URL is not configured for ${tier.label}.")
-        }
-
         val token = setting(KEY_MEDIA_USER_TOKEN).trim()
         val auth = setting(KEY_WRAPPER_AUTH).trim()
         val storefront = setting(KEY_STOREFRONT, "us").trim().ifEmpty { "us" }
 
-        val headers = buildMap {
-            if (auth.isNotEmpty()) put("Authorization", "Bearer $auth")
-            if (token.isNotEmpty()) put("Media-User-Token", token)
+        if (wrapperUrl.isNotEmpty()) {
+            val headers = buildMap {
+                if (auth.isNotEmpty()) put("Authorization", "Bearer $auth")
+                if (token.isNotEmpty()) put("Media-User-Token", token)
+            }
+            val endpoint = "$wrapperUrl/api/v1/stream?id=${matched.id}&quality=${tier.codecHint}&storefront=$storefront"
+            val res = runCatching { host.http(HttpRequest(url = endpoint, headers = headers)) }.getOrNull()
+            if (res != null && res.code in 200..299) {
+                val body = runCatching { json.parseToJsonElement(res.text).jsonObject }.getOrNull()
+                val streamUrl = body?.get("url")?.jsonPrimitive?.content
+                if (streamUrl != null) {
+                    val format = when (body["format"]?.jsonPrimitive?.content?.lowercase()) {
+                        "hls" -> StreamFormat.Hls
+                        "dash" -> StreamFormat.Dash
+                        else -> StreamFormat.Progressive
+                    }
+                    val codec = when (tier) {
+                        QualityTier.HI_RES_LOSSLESS, QualityTier.LOSSLESS -> "ALAC"
+                        QualityTier.ATMOS -> "Atmos"
+                        QualityTier.AAC_HQ -> "AAC"
+                        QualityTier.AAC_HE -> "HE-AAC"
+                    }
+                    return ResolveResult.Found(
+                        SourceStream(
+                            url = streamUrl,
+                            format = format,
+                            headers = headers,
+                            sourceLabel = "Apple Music",
+                            qualityLabel = tier.label,
+                            matched = matched,
+                            codec = codec,
+                        )
+                    )
+                }
+            }
         }
 
-        val endpoint = "$wrapperUrl/api/v1/stream?id=${matched.id}&quality=${tier.codecHint}&storefront=$storefront"
-        val res = runCatching { host.http(HttpRequest(url = endpoint, headers = headers)) }
-            .getOrElse { return ResolveResult.Unavailable("Wrapper unreachable: ${it.message}") }
+        if (tier == QualityTier.AAC_HQ || tier == QualityTier.AAC_HE) {
+            return resolveDirectWidevineAac(matched, tier, token)
+        }
+
+        return ResolveResult.Unavailable("Wrapper unavailable for ${tier.label} (requires FairPlay upstream)")
+    }
+
+    private fun resolveDirectWidevineAac(
+        matched: MatchedTrack,
+        tier: QualityTier,
+        userToken: String,
+    ): ResolveResult {
+        if (userToken.isEmpty()) {
+            return ResolveResult.Unavailable("Missing media-user-token for ${tier.label}")
+        }
+        val devToken = setting(KEY_DEV_TOKEN).trim()
+        val headers = buildMap {
+            put("Media-User-Token", userToken)
+            put("Origin", "https://music.apple.com")
+            put("Referer", "https://music.apple.com/")
+            if (devToken.isNotEmpty()) put("Authorization", "Bearer $devToken")
+        }
+        val payload = buildJsonObject {
+            put("salableAdamId", matched.id)
+        }.toString().toByteArray()
+
+        val res = runCatching {
+            host.http(
+                HttpRequest(
+                    url = "https://play.music.apple.com/WebObjects/MZPlay.woa/wa/webPlayback",
+                    method = "POST",
+                    headers = headers,
+                    body = payload,
+                    contentType = "application/json",
+                )
+            )
+        }.getOrElse { return ResolveResult.Unavailable("webPlayback failed: ${it.message}") }
 
         if (res.code !in 200..299) {
-            return ResolveResult.Unavailable("Wrapper returned HTTP ${res.code} for ${tier.label}")
+            return ResolveResult.Unavailable("webPlayback HTTP ${res.code} for ${tier.label}")
         }
 
-        val body = runCatching { json.parseToJsonElement(res.text).jsonObject }.getOrNull()
-            ?: return ResolveResult.Unavailable("Invalid JSON from wrapper")
+        val root = runCatching { json.parseToJsonElement(res.text).jsonObject }.getOrNull()
+            ?: return ResolveResult.Unavailable("Invalid webPlayback JSON")
+        val songList = root["songList"]?.jsonArray ?: return ResolveResult.Unavailable("No songList in webPlayback")
+        val song = songList.firstOrNull()?.jsonObject ?: return ResolveResult.Unavailable("Empty songList")
+        val assets = song["assets"]?.jsonArray ?: return ResolveResult.Unavailable("No assets in webPlayback")
 
-        val streamUrl = body["url"]?.jsonPrimitive?.content
-            ?: return ResolveResult.Unavailable("Wrapper response missing 'url' for ${tier.label}")
+        val preferredFlavor = if (tier == QualityTier.AAC_HE) "28:ctrp64" else "28:ctrp256"
+        val asset = assets.firstOrNull {
+            it.jsonObject["flavor"]?.jsonPrimitive?.content == preferredFlavor
+        }?.jsonObject ?: assets.firstOrNull()?.jsonObject
+            ?: return ResolveResult.Unavailable("No matching AAC asset")
 
-        val format = when (body["format"]?.jsonPrimitive?.content?.lowercase()) {
-            "hls" -> StreamFormat.Hls
-            "dash" -> StreamFormat.Dash
-            else -> StreamFormat.Progressive
-        }
+        val hlsUrl = asset["URL"]?.jsonPrimitive?.content
+            ?: return ResolveResult.Unavailable("No HLS URL in asset")
 
-        val codec = when (tier) {
-            QualityTier.HI_RES_LOSSLESS, QualityTier.LOSSLESS -> "ALAC"
-            QualityTier.ATMOS -> "Atmos"
-            QualityTier.AAC_HQ -> "AAC"
-            QualityTier.AAC_HE -> "HE-AAC"
+        val license = LicenseServer { challenge ->
+            val licBody = buildJsonObject {
+                put("adamId", matched.id)
+                put("challenge", Base64.getEncoder().encodeToString(challenge))
+                put("isLibrary", false)
+                put("key-system", "com.widevine.alpha")
+                put("streaming-request-type", 1)
+                put("uri", hlsUrl)
+            }.toString().toByteArray()
+            val licRes = host.http(
+                HttpRequest(
+                    url = "https://play.itunes.apple.com/WebObjects/MZPlay.woa/wa/acquireWebPlaybackLicense",
+                    method = "POST",
+                    headers = headers,
+                    body = licBody,
+                    contentType = "application/json",
+                )
+            )
+            val licJson = json.parseToJsonElement(licRes.text).jsonObject
+            val b64 = licJson["license"]?.jsonPrimitive?.content ?: ""
+            Base64.getDecoder().decode(b64)
         }
 
         return ResolveResult.Found(
             SourceStream(
-                url = streamUrl,
-                format = format,
+                url = hlsUrl,
+                format = StreamFormat.Hls,
                 headers = headers,
+                drm = StreamDrm.Widevine(license = license, initData = emptyList()),
                 sourceLabel = "Apple Music",
                 qualityLabel = tier.label,
                 matched = matched,
-                codec = codec,
+                codec = if (tier == QualityTier.AAC_HE) "HE-AAC" else "AAC",
             )
         )
     }
@@ -332,6 +426,7 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
         const val KEY_WRAPPER_URL = "wrapper_url"
         const val KEY_WRAPPER_AUTH = "wrapper_auth"
         const val KEY_MEDIA_USER_TOKEN = "media_user_token"
+        const val KEY_DEV_TOKEN = "apple_dev_token"
         const val KEY_STOREFRONT = "storefront"
         const val KEY_FALLBACK_ON_ERROR = "fallback_on_wrapper_error"
         const val KEY_TIER_1 = "tier_1"
