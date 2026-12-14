@@ -72,6 +72,18 @@ internal object AppleTokenBridge {
 
     fun getDevToken(host: ModuleHost): String {
         if (devToken.isNotBlank()) return devToken
+        // Fast path: fetch cached dev-token from Cloudflare Worker (avoids 5 MB JS bundle on phone)
+        val workerJson = runCatching {
+            host.http(HttpRequest(url = "${AppleMusicLosslessModule.DEFAULT_WRAPPER_URL}/dev-token")).text
+        }.getOrNull()
+        if (!workerJson.isNullOrBlank()) {
+            val match = Regex(""""token"\s*:\s*"([^"]+)"""").find(workerJson)
+            val t = match?.groupValues?.getOrNull(1)?.trim()
+            if (!t.isNullOrBlank()) {
+                devToken = t
+                return t
+            }
+        }
         val html = runCatching {
             host.http(HttpRequest(url = "https://music.apple.com/us/browse")).text
         }.getOrNull() ?: return ""
