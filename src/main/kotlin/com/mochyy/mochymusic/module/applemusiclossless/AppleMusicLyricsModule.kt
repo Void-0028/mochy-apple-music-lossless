@@ -10,6 +10,10 @@ import com.mochyy.mochymusic.module.ModuleHost
 import com.mochyy.mochymusic.module.ModuleIdentity
 import com.mochyy.mochymusic.module.ModuleInfo
 import com.mochyy.mochymusic.module.TrackQuery
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -93,23 +97,28 @@ class AppleMusicLyricsModule : LyricsModule, ModuleFields, ModuleIdentity {
             "Referer" to "https://music.apple.com/",
         )
 
-        // 1. Try syllable-synced lyrics across all matching track IDs first
-        for (trackId in trackIds) {
-            fetchTtml("https://amp-api.music.apple.com/v1/catalog/$storefront/songs/$trackId/syllable-lyrics", headers)
-                ?.let { ttml -> TtmlParser.toLrc(ttml, syllable = true) }
-                ?.takeIf { it.contains('<') && it.isNotBlank() }
-                ?.let { return it }
+        // 1. Try syllable-synced lyrics across all matching track IDs in parallel
+        val syllable = coroutineScope {
+            trackIds.map { trackId ->
+                async(Dispatchers.IO) {
+                    fetchTtml("https://amp-api.music.apple.com/v1/catalog/$storefront/songs/$trackId/syllable-lyrics", headers)
+                        ?.let { ttml -> TtmlParser.toLrc(ttml, syllable = true) }
+                        ?.takeIf { it.contains('<') && it.isNotBlank() }
+                }
+            }.awaitAll().firstOrNull { it != null }
         }
+        if (syllable != null) return syllable
 
-        // 2. Fallback to line-synced / plain lyrics
-        for (trackId in trackIds) {
-            fetchTtml("https://amp-api.music.apple.com/v1/catalog/$storefront/songs/$trackId/lyrics", headers)
-                ?.let { ttml -> TtmlParser.toLrc(ttml, syllable = false) }
-                ?.takeIf { it.isNotBlank() }
-                ?.let { return it }
+        // 2. Fallback to line-synced / plain lyrics in parallel
+        return coroutineScope {
+            trackIds.map { trackId ->
+                async(Dispatchers.IO) {
+                    fetchTtml("https://amp-api.music.apple.com/v1/catalog/$storefront/songs/$trackId/lyrics", headers)
+                        ?.let { ttml -> TtmlParser.toLrc(ttml, syllable = false) }
+                        ?.takeIf { it.isNotBlank() }
+                }
+            }.awaitAll().firstOrNull { it != null }
         }
-
-        return null
     }
 
     private fun fetchTtml(url: String, headers: Map<String, String>): String? {
