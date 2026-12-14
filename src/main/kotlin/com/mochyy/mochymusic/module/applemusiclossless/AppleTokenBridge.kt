@@ -1,5 +1,6 @@
 package com.mochyy.mochymusic.module.applemusiclossless
 
+import com.mochyy.mochymusic.module.HttpRequest
 import com.mochyy.mochymusic.module.ModuleHost
 import java.io.File
 
@@ -67,5 +68,28 @@ internal object AppleTokenBridge {
         val fromDisk = readDisk(host, "apple_shared_wrapper_url.txt")
         if (fromDisk.isNotBlank()) wrapperUrl = fromDisk
         return wrapperUrl
+    }
+
+    fun getDevToken(host: ModuleHost): String {
+        if (devToken.isNotBlank()) return devToken
+        val html = runCatching {
+            host.http(HttpRequest(url = "https://music.apple.com/us/browse")).text
+        }.getOrNull() ?: return ""
+        val scripts = Regex("""/assets/index(?:-legacy)?[~-][A-Za-z0-9_-]+\.js""")
+            .findAll(html)
+            .map { it.value }
+            .distinct()
+        val jwtRegex = Regex("""eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+""")
+        for (jsPath in scripts) {
+            val js = runCatching {
+                host.http(HttpRequest(url = "https://music.apple.com$jsPath")).text
+            }.getOrNull() ?: continue
+            val token = jwtRegex.find(js)?.value
+            if (!token.isNullOrBlank()) {
+                devToken = token
+                return token
+            }
+        }
+        return ""
     }
 }
