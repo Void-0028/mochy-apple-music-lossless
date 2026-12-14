@@ -1,0 +1,22 @@
+{
+  "packId": "com.mochyy.pack.applemusic.lossless",
+  "name": "Apple Music Lossless & Atmos",
+  "version": "1.0.0",
+  "versionCode": 1,
+  "description": "Configurable Apple Music source module supporting Hi-Res Lossless, Lossless (ALAC), Dolby Atmos, AAC-HQ, and AAC-HE with custom priority ordering.",
+  "author": "Custom",
+  "moduleApiVersion": 4,
+  "providers": [
+    {
+      "id": "applemusic-lossless",
+      "name": "Apple Music (Lossless & Atmos)",
+      "displayName": "Apple Music Lossless & Atmos",
+      "description": "Streams Apple Music in Hi-Res Lossless, Lossless, Dolby Atmos, AAC-HQ, or AAC-HE in your configured priority order.",
+      "entryClass": "com.mochyy.mochymusic.module.applemusiclossless.AppleMusicLosslessModule",
+      "capabilities": ["audio", "search"],
+      "defaultPriority": 80,
+      "requiresAccount": true,
+      "enabledByDefault": true
+    }
+  ]
+}
