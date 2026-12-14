@@ -1,5 +1,6 @@
 package com.mochyy.mochymusic.module.applemusiclossless
 
+import com.mochyy.mochymusic.module.AccountState
 import com.mochyy.mochymusic.module.DiagnosticStep
 import com.mochyy.mochymusic.module.FieldKind
 import com.mochyy.mochymusic.module.HttpRequest
@@ -12,6 +13,7 @@ import com.mochyy.mochymusic.module.ModuleHost
 import com.mochyy.mochymusic.module.ModuleIdentity
 import com.mochyy.mochymusic.module.ModuleInfo
 import com.mochyy.mochymusic.module.ResolveResult
+import com.mochyy.mochymusic.module.SignInSpec
 import com.mochyy.mochymusic.module.SourceModule
 import com.mochyy.mochymusic.module.SourceStream
 import com.mochyy.mochymusic.module.StreamFormat
@@ -59,6 +61,40 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
 
     private fun setting(key: String, fallback: String = ""): String =
         fieldValues[key] ?: host.storage.get(key) ?: fallback
+
+    override val signIn = SignInSpec(
+        startUrl = "https://music.apple.com",
+        origins = listOf("https://music.apple.com", "https://amp-api.music.apple.com"),
+        sessionOrigins = setOf("https://music.apple.com", "https://idmsa.apple.com"),
+        desktopSite = false,
+        title = "Sign in to Apple Music",
+        subtitle = "Sign in with your Apple ID to capture your media-user-token automatically.",
+    )
+
+    override fun accountState(): AccountState {
+        val token = setting(KEY_MEDIA_USER_TOKEN).trim()
+        return if (token.isNotEmpty()) AccountState.SignedIn("Apple Music Connected") else AccountState.SignedOut
+    }
+
+    override fun onSignInHeader(name: String, value: String, url: String): Boolean {
+        if (name.equals("media-user-token", ignoreCase = true) && value.isNotBlank()) {
+            host.storage.set(KEY_MEDIA_USER_TOKEN, value.trim())
+            return true
+        }
+        if (name.equals("cookie", ignoreCase = true)) {
+            val match = Regex("""media-user-token=([^;\s]+)""").find(value)
+            val token = match?.groupValues?.getOrNull(1)?.trim()
+            if (!token.isNullOrEmpty()) {
+                host.storage.set(KEY_MEDIA_USER_TOKEN, token)
+                return true
+            }
+        }
+        return false
+    }
+
+    override fun signOut() {
+        host.storage.set(KEY_MEDIA_USER_TOKEN, null)
+    }
 
     override val fields: List<ModuleField> = listOf(
         ModuleField(
