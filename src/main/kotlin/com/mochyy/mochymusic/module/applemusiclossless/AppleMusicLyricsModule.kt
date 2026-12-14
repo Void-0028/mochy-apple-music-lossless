@@ -139,13 +139,37 @@ class AppleMusicLyricsModule : LyricsModule, ModuleFields, ModuleIdentity {
         ).distinct().filter { it.isNotEmpty() }
 
         for (qStr in queries) {
-            val found = runLyricsSearch(qStr, storefront)
+            val found = runLyricsSearch(qStr, storefront, query.title, query.artists)
             if (found.isNotEmpty()) return found
         }
         return emptyList()
     }
 
-    private fun runLyricsSearch(rawQuery: String, storefront: String): List<String> {
+    private fun normalize(s: String): String =
+        s.lowercase().replace(Regex("""[^a-z0-9\p{L}\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+
+    private fun titleMatches(candidate: String, target: String): Boolean {
+        val c = normalize(candidate.substringBefore(" - ").substringBefore(" (feat."))
+        val t = normalize(target.substringBefore(" - ").substringBefore(" (feat."))
+        if (c.isEmpty() || t.isEmpty()) return false
+        return c == t || c.contains(t) || t.contains(c)
+    }
+
+    private fun artistMatches(candidateArtist: String, targetArtists: List<String>): Boolean {
+        if (targetArtists.isEmpty()) return true
+        val c = normalize(candidateArtist)
+        return targetArtists.any { a ->
+            val na = normalize(a)
+            na.isNotEmpty() && (c.contains(na) || na.contains(c))
+        }
+    }
+
+    private fun runLyricsSearch(
+        rawQuery: String,
+        storefront: String,
+        originalTitle: String,
+        targetArtists: List<String>,
+    ): List<String> {
         val q = URLEncoder.encode(rawQuery, "UTF-8")
         val devToken = AppleTokenBridge.getDevToken(host)
         if (devToken.isNotEmpty()) {
@@ -165,7 +189,15 @@ class AppleMusicLyricsModule : LyricsModule, ModuleFields, ModuleIdentity {
                 val root = runCatching { json.parseToJsonElement(ampRes.text).jsonObject }.getOrNull()
                 val songs = root?.get("results")?.jsonObject?.get("songs")?.jsonObject?.get("data")?.jsonArray
                 if (songs != null && songs.isNotEmpty()) {
-                    return songs.mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.content }.take(4)
+                    return songs.mapNotNull { elem ->
+                        val obj = elem.jsonObject
+                        val id = obj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                        val attrs = obj["attributes"]?.jsonObject ?: return@mapNotNull null
+                        val title = attrs["name"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                        val artist = attrs["artistName"]?.jsonPrimitive?.content ?: ""
+                        if (!titleMatches(title, originalTitle) || !artistMatches(artist, targetArtists)) return@mapNotNull null
+                        id
+                    }.take(4)
                 }
             }
         }
@@ -174,7 +206,14 @@ class AppleMusicLyricsModule : LyricsModule, ModuleFields, ModuleIdentity {
         if (res.code !in 200..299) return emptyList()
         val root = runCatching { json.parseToJsonElement(res.text).jsonObject }.getOrNull() ?: return emptyList()
         val results = root["results"]?.jsonArray ?: return emptyList()
-        return results.mapNotNull { it.jsonObject["trackId"]?.jsonPrimitive?.content }.take(3)
+        return results.mapNotNull { elem ->
+            val obj = elem.jsonObject
+            val id = obj["trackId"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val title = obj["trackName"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val artist = obj["artistName"]?.jsonPrimitive?.content ?: ""
+            if (!titleMatches(title, originalTitle) || !artistMatches(artist, targetArtists)) return@mapNotNull null
+            id
+        }.take(3)
     }
 
     private fun fetchPublicDevToken(): String = AppleTokenBridge.getDevToken(host)
