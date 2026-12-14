@@ -435,10 +435,12 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
         )
 
         val wrapperUrl = setting(KEY_WRAPPER_URL).trim().trimEnd('/')
+        val auth = setting(KEY_WRAPPER_AUTH).trim()
         val wrapperOk = if (wrapperUrl.isEmpty()) {
             false
         } else {
-            runCatching { host.http(HttpRequest(url = "$wrapperUrl/health")).code in 200..299 }.getOrDefault(false)
+            val h = if (auth.isNotEmpty()) mapOf("Authorization" to "Bearer $auth") else emptyMap()
+            runCatching { host.http(HttpRequest(url = "$wrapperUrl/health", headers = h)).code in 200..299 }.getOrDefault(false)
         }
         report(
             DiagnosticStep(
