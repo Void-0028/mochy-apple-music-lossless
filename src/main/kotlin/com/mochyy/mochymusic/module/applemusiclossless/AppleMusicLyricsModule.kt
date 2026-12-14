@@ -67,19 +67,22 @@ class AppleMusicLyricsModule : LyricsModule, ModuleFields, ModuleIdentity {
             id = AppleMusicLosslessModule.KEY_STOREFRONT,
             label = "Storefront / Region",
             kind = FieldKind.Text,
-            default = "us",
-            hint = "2-letter Apple Music storefront code (e.g. us, in, gb)",
+            default = "in",
+            hint = "2-letter Apple Music storefront code (e.g. in, us, gb)",
         ),
     )
 
     override suspend fun lyrics(track: TrackQuery): String? {
         val userToken = setting(AppleMusicLosslessModule.KEY_MEDIA_USER_TOKEN).trim()
+            .ifEmpty { AppleTokenBridge.userToken }
         if (userToken.isEmpty()) return null
 
-        val devToken = setting(AppleMusicLosslessModule.KEY_DEV_TOKEN).trim().ifEmpty { fetchPublicDevToken() }
+        val devToken = setting(AppleMusicLosslessModule.KEY_DEV_TOKEN).trim()
+            .ifEmpty { AppleTokenBridge.devToken }
+            .ifEmpty { fetchPublicDevToken() }
         if (devToken.isEmpty()) return null
 
-        val storefront = setting(AppleMusicLosslessModule.KEY_STOREFRONT, "us").trim().ifEmpty { "us" }
+        val storefront = setting(AppleMusicLosslessModule.KEY_STOREFRONT, "in").trim().ifEmpty { "in" }
         val trackId = findTrackId(track, storefront) ?: return null
 
         val headers = mapOf(
