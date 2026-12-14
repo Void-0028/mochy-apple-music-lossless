@@ -1,0 +1,193 @@
+package com.mochyy.mochymusic.module.applemusiclossless
+
+import com.mochyy.mochymusic.module.FieldKind
+import com.mochyy.mochymusic.module.HttpRequest
+import com.mochyy.mochymusic.module.LyricsModule
+import com.mochyy.mochymusic.module.ModuleFeature
+import com.mochyy.mochymusic.module.ModuleField
+import com.mochyy.mochymusic.module.ModuleFields
+import com.mochyy.mochymusic.module.ModuleHost
+import com.mochyy.mochymusic.module.ModuleIdentity
+import com.mochyy.mochymusic.module.ModuleInfo
+import com.mochyy.mochymusic.module.TrackQuery
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.net.URLEncoder
+import java.util.Locale
+
+/**
+ * Apple Music Lyrics module for Mochy Music.
+ * Priority:
+ * 1. Syllable-synced lyrics (Enhanced LRC with word timestamps)
+ * 2. Line-synced lyrics (Standard LRC)
+ * 3. Plain lyrics
+ */
+class AppleMusicLyricsModule : LyricsModule, ModuleFields, ModuleIdentity {
+
+    override val info = ModuleInfo(
+        id = ID,
+        name = "Apple Music Lyrics",
+        version = "1.1.0",
+        description = "Fetches syllable-synced, line-synced, or plain lyrics from Apple Music.",
+    )
+
+    override val adds: Set<ModuleFeature> = setOf(ModuleFeature.Lyrics)
+    override val category: String = "lyrics"
+    override val flairs: List<String> = listOf("Syllable-Synced", "LRC")
+
+    private lateinit var host: ModuleHost
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    @Volatile
+    private var fieldValues: Map<String, String> = emptyMap()
+
+    override fun attach(host: ModuleHost) {
+        this.host = host
+    }
+
+    override fun onFields(values: Map<String, String>) {
+        fieldValues = values
+    }
+
+    private fun setting(key: String, fallback: String = ""): String =
+        fieldValues[key]?.takeIf { it.isNotBlank() }
+            ?: host.storage.get(key)?.takeIf { it.isNotBlank() }
+            ?: fallback
+
+    override val fields: List<ModuleField> = listOf(
+        ModuleField(
+            id = AppleMusicLosslessModule.KEY_MEDIA_USER_TOKEN,
+            label = "Apple Music media-user-token",
+            kind = FieldKind.Text,
+            default = "",
+            hint = "Your Apple Music subscription media-user-token",
+        ),
+        ModuleField(
+            id = AppleMusicLosslessModule.KEY_STOREFRONT,
+            label = "Storefront / Region",
+            kind = FieldKind.Text,
+            default = "us",
+            hint = "2-letter Apple Music storefront code (e.g. us, in, gb)",
+        ),
+    )
+
+    override suspend fun lyrics(track: TrackQuery): String? {
+        val userToken = setting(AppleMusicLosslessModule.KEY_MEDIA_USER_TOKEN).trim()
+        if (userToken.isEmpty()) return null
+
+        val devToken = setting(AppleMusicLosslessModule.KEY_DEV_TOKEN).trim().ifEmpty { fetchPublicDevToken() }
+        if (devToken.isEmpty()) return null
+
+        val storefront = setting(AppleMusicLosslessModule.KEY_STOREFRONT, "us").trim().ifEmpty { "us" }
+        val trackId = findTrackId(track, storefront) ?: return null
+
+        val headers = mapOf(
+            "Authorization" to "Bearer $devToken",
+            "Media-User-Token" to userToken,
+            "Origin" to "https://music.apple.com",
+            "Referer" to "https://music.apple.com/",
+        )
+
+        // 1. Try syllable-synced lyrics
+        fetchTtml("https://amp-api.music.apple.com/v1/catalog/$storefront/songs/$trackId/syllable-lyrics", headers)
+            ?.let { ttml -> TtmlParser.toLrc(ttml, syllable = true) }
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
+
+        // 2. Fallback to line-synced / plain lyrics
+        fetchTtml("https://amp-api.music.apple.com/v1/catalog/$storefront/songs/$trackId/lyrics", headers)
+            ?.let { ttml -> TtmlParser.toLrc(ttml, syllable = false) }
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
+
+        return null
+    }
+
+    private fun fetchTtml(url: String, headers: Map<String, String>): String? {
+        val res = runCatching { host.http(HttpRequest(url = url, headers = headers)) }.getOrNull() ?: return null
+        if (res.code !in 200..299) return null
+        val root = runCatching { json.parseToJsonElement(res.text).jsonObject }.getOrNull() ?: return null
+        val data = root["data"]?.jsonArray?.firstOrNull()?.jsonObject ?: return null
+        return data["attributes"]?.jsonObject?.get("ttml")?.jsonPrimitive?.content
+    }
+
+    private fun findTrackId(query: TrackQuery, storefront: String): String? {
+        val q = URLEncoder.encode("${query.title} ${query.artists.joinToString(" ")}".trim(), "UTF-8")
+        val url = "https://itunes.apple.com/search?term=$q&country=$storefront&media=music&entity=song&limit=5"
+        val res = runCatching { host.http(HttpRequest(url = url)) }.getOrNull() ?: return null
+        if (res.code !in 200..299) return null
+        val root = runCatching { json.parseToJsonElement(res.text).jsonObject }.getOrNull() ?: return null
+        return root["results"]?.jsonArray?.firstOrNull()?.jsonObject?.get("trackId")?.jsonPrimitive?.content
+    }
+
+    private fun fetchPublicDevToken(): String {
+        val html = runCatching { host.http(HttpRequest(url = "https://music.apple.com/us/browse")).text }.getOrNull() ?: return ""
+        val jsPath = Regex("""/assets/index[^"']+\.js""").find(html)?.value ?: return ""
+        val js = runCatching { host.http(HttpRequest(url = "https://music.apple.com$jsPath")).text }.getOrNull() ?: return ""
+        val token = Regex("""eyJh[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+""").find(js)?.value ?: return ""
+        host.storage.set(AppleMusicLosslessModule.KEY_DEV_TOKEN, token)
+        return token
+    }
+
+    companion object {
+        const val ID = "applemusic-lyrics"
+    }
+}
+
+private object TtmlParser {
+    private val pRegex = Regex("""<p\b([^>]*)>(.*?)</p>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+    private val spanRegex = Regex("""<span\b([^>]*)>(.*?)</span>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+    private val beginRegex = Regex("""\bbegin="([^"]+)"""")
+    private val tagRegex = Regex("""<[^>]+>""")
+
+    fun toLrc(ttml: String, syllable: Boolean): String {
+        val lines = mutableListOf<String>()
+        for (pMatch in pRegex.findAll(ttml)) {
+            val pAttrs = pMatch.groupValues[1]
+            val pBody = pMatch.groupValues[2]
+            val lineBegin = beginRegex.find(pAttrs)?.groupValues?.get(1)?.let(::formatTime)
+
+            if (syllable) {
+                val spans = spanRegex.findAll(pBody).toList()
+                if (spans.isNotEmpty() && lineBegin != null) {
+                    val sb = StringBuilder("[$lineBegin] ")
+                    for (sp in spans) {
+                        val spBegin = beginRegex.find(sp.groupValues[1])?.groupValues?.get(1)?.let(::formatTime)
+                        val word = unescape(tagRegex.replace(sp.groupValues[2], ""))
+                        if (spBegin != null) sb.append("<$spBegin>$word ")
+                        else sb.append("$word ")
+                    }
+                    lines += sb.toString().trim()
+                    continue
+                }
+            }
+
+            val text = unescape(tagRegex.replace(pBody, "")).trim()
+            if (text.isEmpty()) continue
+            lines += if (lineBegin != null) "[$lineBegin] $text" else text
+        }
+        return lines.joinToString("\n")
+    }
+
+    private fun formatTime(raw: String): String? {
+        val parts = raw.trim().split(":")
+        val totalSec = when (parts.size) {
+            3 -> (parts[0].toDoubleOrNull() ?: 0.0) * 3600 + (parts[1].toDoubleOrNull() ?: 0.0) * 60 + (parts[2].toDoubleOrNull() ?: 0.0)
+            2 -> (parts[0].toDoubleOrNull() ?: 0.0) * 60 + (parts[1].toDoubleOrNull() ?: 0.0)
+            1 -> parts[0].removeSuffix("s").toDoubleOrNull() ?: return null
+            else -> return null
+        }
+        val mins = (totalSec / 60).toInt()
+        val secs = totalSec - mins * 60
+        return String.format(Locale.US, "%02d:%05.2f", mins, secs)
+    }
+
+    private fun unescape(s: String): String = s
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+}
