@@ -121,7 +121,23 @@ class AppleMusicLyricsModule : LyricsModule, ModuleFields, ModuleIdentity {
     }
 
     private fun findTrackIds(query: TrackQuery, storefront: String): List<String> {
-        val q = URLEncoder.encode("${query.title} ${query.artists.joinToString(" ")}".trim(), "UTF-8")
+        val cleanTitle = query.title.substringBefore(" - ").substringBefore(" (feat.").trim()
+        val firstArtist = query.artists.firstOrNull()?.trim().orEmpty()
+        val queries = listOf(
+            "${query.title} ${query.artists.joinToString(" ")}".trim(),
+            "$cleanTitle $firstArtist".trim(),
+            cleanTitle,
+        ).distinct().filter { it.isNotEmpty() }
+
+        for (qStr in queries) {
+            val found = runLyricsSearch(qStr, storefront)
+            if (found.isNotEmpty()) return found
+        }
+        return emptyList()
+    }
+
+    private fun runLyricsSearch(rawQuery: String, storefront: String): List<String> {
+        val q = URLEncoder.encode(rawQuery, "UTF-8")
         val devToken = AppleTokenBridge.getDevToken(host)
         if (devToken.isNotEmpty()) {
             val ampUrl = "https://amp-api.music.apple.com/v1/catalog/$storefront/search?term=$q&types=songs&limit=6"
