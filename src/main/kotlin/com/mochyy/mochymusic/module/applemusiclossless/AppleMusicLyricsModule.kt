@@ -122,6 +122,28 @@ class AppleMusicLyricsModule : LyricsModule, ModuleFields, ModuleIdentity {
 
     private fun findTrackIds(query: TrackQuery, storefront: String): List<String> {
         val q = URLEncoder.encode("${query.title} ${query.artists.joinToString(" ")}".trim(), "UTF-8")
+        val devToken = AppleTokenBridge.getDevToken(host)
+        if (devToken.isNotEmpty()) {
+            val ampUrl = "https://amp-api.music.apple.com/v1/catalog/$storefront/search?term=$q&types=songs&limit=6"
+            val ampRes = runCatching {
+                host.http(
+                    HttpRequest(
+                        url = ampUrl,
+                        headers = mapOf(
+                            "Authorization" to "Bearer $devToken",
+                            "Origin" to "https://music.apple.com",
+                        ),
+                    )
+                )
+            }.getOrNull()
+            if (ampRes != null && ampRes.code in 200..299) {
+                val root = runCatching { json.parseToJsonElement(ampRes.text).jsonObject }.getOrNull()
+                val songs = root?.get("results")?.jsonObject?.get("songs")?.jsonObject?.get("data")?.jsonArray
+                if (songs != null && songs.isNotEmpty()) {
+                    return songs.mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.content }.take(4)
+                }
+            }
+        }
         val url = "https://itunes.apple.com/search?term=$q&country=$storefront&media=music&entity=song&limit=5"
         val res = runCatching { host.http(HttpRequest(url = url)) }.getOrNull() ?: return emptyList()
         if (res.code !in 200..299) return emptyList()
@@ -130,14 +152,7 @@ class AppleMusicLyricsModule : LyricsModule, ModuleFields, ModuleIdentity {
         return results.mapNotNull { it.jsonObject["trackId"]?.jsonPrimitive?.content }.take(3)
     }
 
-    private fun fetchPublicDevToken(): String {
-        val html = runCatching { host.http(HttpRequest(url = "https://music.apple.com/us/browse")).text }.getOrNull() ?: return ""
-        val jsPath = Regex("""/assets/index[^"']+\.js""").find(html)?.value ?: return ""
-        val js = runCatching { host.http(HttpRequest(url = "https://music.apple.com$jsPath")).text }.getOrNull() ?: return ""
-        val token = Regex("""eyJh[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+""").find(js)?.value ?: return ""
-        host.storage.set(AppleMusicLosslessModule.KEY_DEV_TOKEN, token)
-        return token
-    }
+    private fun fetchPublicDevToken(): String = AppleTokenBridge.getDevToken(host)
 
     companion object {
         const val ID = "applemusic-lyrics"
