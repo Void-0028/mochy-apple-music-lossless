@@ -1,8 +1,8 @@
 {
   "packId": "com.mochyy.pack.applemusic.lossless",
   "name": "Apple Music Lossless & Atmos",
-  "version": "1.0.9",
-  "versionCode": 10,
+  "version": "1.1.0",
+  "versionCode": 11,
   "description": "Configurable Apple Music source module supporting Hi-Res Lossless, Lossless (ALAC), Dolby Atmos, AAC-HQ, and AAC-HE with custom priority ordering.",
   "author": "Custom",
   "moduleApiVersion": 4,
@@ -16,6 +16,17 @@
       "capabilities": ["audio", "search"],
       "defaultPriority": 80,
       "requiresAccount": true,
+      "enabledByDefault": true
+    },
+    {
+      "id": "applemusic-lyrics",
+      "name": "Apple Music Lyrics",
+      "displayName": "Apple Music Lyrics",
+      "description": "Fetches syllable-synced, line-synced, or plain lyrics from Apple Music.",
+      "entryClass": "com.mochyy.mochymusic.module.applemusiclossless.AppleMusicLyricsModule",
+      "capabilities": ["lyrics"],
+      "defaultPriority": 80,
+      "requiresAccount": false,
       "enabledByDefault": true
     }
   ]
