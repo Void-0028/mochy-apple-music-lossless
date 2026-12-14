@@ -21,6 +21,10 @@ import com.mochyy.mochymusic.module.StreamDrm
 import com.mochyy.mochymusic.module.StreamFormat
 import com.mochyy.mochymusic.module.StreamOption
 import com.mochyy.mochymusic.module.TrackQuery
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -192,7 +196,9 @@ open class AppleMusicLosslessModule(
         return QualityPriorityResolver.resolveOrder(slots)
     }
 
-    private fun searchCandidates(query: TrackQuery): List<MatchedTrack> {
+    private data class Candidate(val track: MatchedTrack, val traits: Set<String>)
+
+    private fun searchCandidates(query: TrackQuery): List<Candidate> {
         val cleanTitle = query.title.substringBefore(" - ").substringBefore(" (feat.").trim()
         val firstArtist = query.artists.firstOrNull()?.trim().orEmpty()
         val queries = listOf(
@@ -208,7 +214,7 @@ open class AppleMusicLosslessModule(
         return emptyList()
     }
 
-    private fun runSearchQuery(rawQuery: String, originalTitle: String): List<MatchedTrack> {
+    private fun runSearchQuery(rawQuery: String, originalTitle: String): List<Candidate> {
         val storefront = setting(KEY_STOREFRONT, "in").trim().ifEmpty { "in" }
         val devToken = AppleTokenBridge.getDevToken(host)
         val q = URLEncoder.encode(rawQuery, "UTF-8")
@@ -240,18 +246,21 @@ open class AppleMusicLosslessModule(
                         val album = attrs["albumName"]?.jsonPrimitive?.content
                         val durationMs = attrs["durationInMillis"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
                         val explicit = attrs["contentRating"]?.jsonPrimitive?.content == "explicit"
-                        val traits = attrs["audioTraits"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content } ?: emptyList()
+                        val traits = attrs["audioTraits"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content }?.toSet() ?: emptySet()
                         val score = (if (title.lowercase().trim() == titleNorm) 4 else 0) +
                             (if (explicit) 3 else 0) +
                             (if ("atmos" in traits) 2 else 0) +
                             (if ("hi-res-lossless" in traits) 1 else 0)
-                        score to MatchedTrack(
-                            id = id,
-                            title = title,
-                            artist = artist,
-                            album = album,
-                            durationMs = durationMs,
-                            confidence = 0.95f,
+                        score to Candidate(
+                            track = MatchedTrack(
+                                id = id,
+                                title = title,
+                                artist = artist,
+                                album = album,
+                                durationMs = durationMs,
+                                confidence = 0.95f,
+                            ),
+                            traits = traits,
                         )
                     }.sortedByDescending { it.first }.map { it.second }.take(3)
                 }
@@ -274,13 +283,16 @@ open class AppleMusicLosslessModule(
             val durationMs = obj["trackTimeMillis"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
             val explicit = obj["trackExplicitness"]?.jsonPrimitive?.content == "explicit"
             val score = (if (title.lowercase().trim() == titleNorm) 2 else 0) + (if (explicit) 1 else 0)
-            score to MatchedTrack(
-                id = id,
-                title = title,
-                artist = artist,
-                album = album,
-                durationMs = durationMs,
-                confidence = 0.9f,
+            score to Candidate(
+                track = MatchedTrack(
+                    id = id,
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    durationMs = durationMs,
+                    confidence = 0.9f,
+                ),
+                traits = emptySet(),
             )
         }.sortedByDescending { it.first }.map { it.second }.take(3)
     }
@@ -310,16 +322,23 @@ open class AppleMusicLosslessModule(
         val tried = mutableListOf<String>()
 
         for (tier in order) {
-            var tierSuccess: ResolveResult.Found? = null
-            var tierReason = "Unavailable"
-            for (matched in candidates) {
-                val attempt = resolveTier(matched, tier)
-                if (attempt is ResolveResult.Found) {
-                    tierSuccess = attempt
-                    break
+            val eligible = candidates.filter { c ->
+                c.traits.isEmpty() || when (tier) {
+                    QualityTier.ATMOS -> "atmos" in c.traits
+                    QualityTier.HI_RES_LOSSLESS -> "hi-res-lossless" in c.traits
+                    QualityTier.LOSSLESS -> "lossless" in c.traits || "hi-res-lossless" in c.traits
+                    QualityTier.AAC_HQ, QualityTier.AAC_HE -> true
                 }
-                tierReason = (attempt as? ResolveResult.Unavailable)?.reason ?: "Unavailable"
             }
+            if (eligible.isEmpty()) {
+                tried += "${tier.label}: Not available on Apple Music"
+                continue
+            }
+            val results = coroutineScope {
+                eligible.map { c -> async(Dispatchers.IO) { resolveTier(c.track, tier) } }.awaitAll()
+            }
+            val tierSuccess = results.filterIsInstance<ResolveResult.Found>().firstOrNull()
+            val tierReason = results.filterIsInstance<ResolveResult.Unavailable>().firstOrNull()?.reason ?: "Unavailable"
             if (tierSuccess != null) {
                 val label = tierSuccess.stream.qualityLabel
                 val summary = if (tried.isEmpty()) {
