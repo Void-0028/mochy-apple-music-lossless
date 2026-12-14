@@ -194,14 +194,61 @@ open class AppleMusicLosslessModule(
 
     private fun searchCandidates(query: TrackQuery): List<MatchedTrack> {
         val storefront = setting(KEY_STOREFRONT, "in").trim().ifEmpty { "in" }
+        val devToken = AppleTokenBridge.getDevToken(host)
         val q = URLEncoder.encode("${query.title} ${query.artists.joinToString(" ")}".trim(), "UTF-8")
-        val url = "https://itunes.apple.com/search?term=$q&country=$storefront&media=music&entity=song&limit=6"
+        val titleNorm = query.title.lowercase().trim()
+
+        if (devToken.isNotEmpty()) {
+            val ampUrl = "https://amp-api.music.apple.com/v1/catalog/$storefront/search?term=$q&types=songs&limit=8"
+            val ampRes = runCatching {
+                host.http(
+                    HttpRequest(
+                        url = ampUrl,
+                        headers = mapOf(
+                            "Authorization" to "Bearer $devToken",
+                            "Origin" to "https://music.apple.com",
+                        ),
+                    )
+                )
+            }.getOrNull()
+            if (ampRes != null && ampRes.code in 200..299) {
+                val root = runCatching { json.parseToJsonElement(ampRes.text).jsonObject }.getOrNull()
+                val songs = root?.get("results")?.jsonObject?.get("songs")?.jsonObject?.get("data")?.jsonArray
+                if (songs != null && songs.isNotEmpty()) {
+                    return songs.mapNotNull { elem ->
+                        val obj = elem.jsonObject
+                        val id = obj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                        val attrs = obj["attributes"]?.jsonObject ?: return@mapNotNull null
+                        val title = attrs["name"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                        val artist = attrs["artistName"]?.jsonPrimitive?.content ?: ""
+                        val album = attrs["albumName"]?.jsonPrimitive?.content
+                        val durationMs = attrs["durationInMillis"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+                        val explicit = attrs["contentRating"]?.jsonPrimitive?.content == "explicit"
+                        val traits = attrs["audioTraits"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content } ?: emptyList()
+                        val score = (if (title.lowercase().trim() == titleNorm) 4 else 0) +
+                            (if (explicit) 3 else 0) +
+                            (if ("atmos" in traits) 2 else 0) +
+                            (if ("hi-res-lossless" in traits) 1 else 0)
+                        score to MatchedTrack(
+                            id = id,
+                            title = title,
+                            artist = artist,
+                            album = album,
+                            durationMs = durationMs,
+                            confidence = 0.95f,
+                        )
+                    }.sortedByDescending { it.first }.map { it.second }.take(3)
+                }
+            }
+        }
+
+        // Fallback to iTunes Search if amp-api unavailable
+        val url = "https://itunes.apple.com/search?term=$q&country=$storefront&media=music&entity=song&explicit=Yes&limit=6"
         val res = runCatching { host.http(HttpRequest(url = url)) }.getOrNull() ?: return emptyList()
         if (res.code !in 200..299) return emptyList()
 
         val root = runCatching { json.parseToJsonElement(res.text).jsonObject }.getOrNull() ?: return emptyList()
         val results = root["results"] as? JsonArray ?: return emptyList()
-        val titleNorm = query.title.lowercase().trim()
         return results.mapNotNull { elem ->
             val obj = elem.jsonObject
             val id = obj["trackId"]?.jsonPrimitive?.content ?: return@mapNotNull null
@@ -288,6 +335,11 @@ open class AppleMusicLosslessModule(
         val token = setting(KEY_MEDIA_USER_TOKEN).trim().ifEmpty { AppleTokenBridge.loadUserToken(host) }
         val auth = setting(KEY_WRAPPER_AUTH).trim().ifEmpty { AppleTokenBridge.loadWrapperAuth(host) }
         val storefront = setting(KEY_STOREFRONT, "in").trim().ifEmpty { "in" }
+
+        // AAC Low Quality / HE (64 kbps) is only served accurately via direct Widevine 28:ctrp64 (Hiro only has 256k AAC)
+        if (tier == QualityTier.AAC_HE) {
+            return resolveDirectWidevineAac(matched, tier, token)
+        }
 
         if (wrapperUrl.isNotEmpty()) {
             val headers = buildMap {
@@ -446,18 +498,7 @@ open class AppleMusicLosslessModule(
         )
     }
 
-    private fun fetchPublicDevToken(): String {
-        val html = runCatching {
-            host.http(HttpRequest(url = "https://music.apple.com/us/browse")).text
-        }.getOrNull() ?: return ""
-        val jsPath = Regex("""/assets/index[^"']+\.js""").find(html)?.value ?: return ""
-        val js = runCatching {
-            host.http(HttpRequest(url = "https://music.apple.com$jsPath")).text
-        }.getOrNull() ?: return ""
-        val token = Regex("""eyJh[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+""").find(js)?.value ?: return ""
-        host.storage.set(KEY_DEV_TOKEN, token)
-        return token
-    }
+    private fun fetchPublicDevToken(): String = AppleTokenBridge.getDevToken(host)
 
     override suspend fun diagnose(
         track: TrackQuery,
