@@ -88,7 +88,7 @@ open class AppleMusicLosslessModule(
     } else null
 
     override fun accountState(): AccountState {
-        if (!isHead) return super.accountState()
+        if (!isHead) return super<SourceModule>.accountState()
         val token = setting(KEY_MEDIA_USER_TOKEN).trim().ifEmpty { AppleTokenBridge.userToken }
         return if (token.isNotEmpty()) AccountState.SignedIn("Apple Music Connected") else AccountState.SignedOut
     }
