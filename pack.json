@@ -1,8 +1,8 @@
 {
   "packId": "com.mochyy.pack.applemusic.lossless",
   "name": "Apple Music Lossless & Atmos",
-  "version": "1.4.0",
-  "versionCode": 24,
+  "version": "1.4.1",
+  "versionCode": 25,
   "description": "Configurable Apple Music source module supporting Hi-Res Lossless, Lossless (ALAC), Dolby Atmos, AAC-HQ, and AAC-HE with custom priority ordering.",
   "author": "Custom",
   "moduleApiVersion": 4,
