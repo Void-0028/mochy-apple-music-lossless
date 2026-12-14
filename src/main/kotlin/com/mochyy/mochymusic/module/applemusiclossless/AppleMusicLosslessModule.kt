@@ -123,7 +123,7 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
 
     private fun searchFirstTrack(query: TrackQuery): MatchedTrack? {
         val storefront = setting(KEY_STOREFRONT, "us").trim().ifEmpty { "us" }
-        val q = URLEncoder.encode("${query.title} ${query.artist}".trim(), "UTF-8")
+        val q = URLEncoder.encode("${query.title} ${query.artists.joinToString(" ")}".trim(), "UTF-8")
         val url = "https://itunes.apple.com/search?term=$q&country=$storefront&media=music&entity=song&limit=5"
         val res = runCatching { host.http(HttpRequest(url = url)) }.getOrNull() ?: return null
         if (res.code !in 200..299) return null
@@ -142,6 +142,7 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
             artist = artist,
             album = album,
             durationMs = durationMs,
+            confidence = 0.9f,
         )
     }
 
