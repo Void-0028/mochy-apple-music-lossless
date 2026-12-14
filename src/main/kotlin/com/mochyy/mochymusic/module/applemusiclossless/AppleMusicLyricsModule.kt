@@ -83,7 +83,8 @@ class AppleMusicLyricsModule : LyricsModule, ModuleFields, ModuleIdentity {
         if (devToken.isEmpty()) return null
 
         val storefront = setting(AppleMusicLosslessModule.KEY_STOREFRONT, "in").trim().ifEmpty { "in" }
-        val trackId = findTrackId(track, storefront) ?: return null
+        val trackIds = findTrackIds(track, storefront)
+        if (trackIds.isEmpty()) return null
 
         val headers = mapOf(
             "Authorization" to "Bearer $devToken",
@@ -92,17 +93,21 @@ class AppleMusicLyricsModule : LyricsModule, ModuleFields, ModuleIdentity {
             "Referer" to "https://music.apple.com/",
         )
 
-        // 1. Try syllable-synced lyrics
-        fetchTtml("https://amp-api.music.apple.com/v1/catalog/$storefront/songs/$trackId/syllable-lyrics", headers)
-            ?.let { ttml -> TtmlParser.toLrc(ttml, syllable = true) }
-            ?.takeIf { it.isNotBlank() }
-            ?.let { return it }
+        // 1. Try syllable-synced lyrics across all matching track IDs first
+        for (trackId in trackIds) {
+            fetchTtml("https://amp-api.music.apple.com/v1/catalog/$storefront/songs/$trackId/syllable-lyrics", headers)
+                ?.let { ttml -> TtmlParser.toLrc(ttml, syllable = true) }
+                ?.takeIf { it.contains('<') && it.isNotBlank() }
+                ?.let { return it }
+        }
 
         // 2. Fallback to line-synced / plain lyrics
-        fetchTtml("https://amp-api.music.apple.com/v1/catalog/$storefront/songs/$trackId/lyrics", headers)
-            ?.let { ttml -> TtmlParser.toLrc(ttml, syllable = false) }
-            ?.takeIf { it.isNotBlank() }
-            ?.let { return it }
+        for (trackId in trackIds) {
+            fetchTtml("https://amp-api.music.apple.com/v1/catalog/$storefront/songs/$trackId/lyrics", headers)
+                ?.let { ttml -> TtmlParser.toLrc(ttml, syllable = false) }
+                ?.takeIf { it.isNotBlank() }
+                ?.let { return it }
+        }
 
         return null
     }
@@ -115,13 +120,14 @@ class AppleMusicLyricsModule : LyricsModule, ModuleFields, ModuleIdentity {
         return data["attributes"]?.jsonObject?.get("ttml")?.jsonPrimitive?.content
     }
 
-    private fun findTrackId(query: TrackQuery, storefront: String): String? {
+    private fun findTrackIds(query: TrackQuery, storefront: String): List<String> {
         val q = URLEncoder.encode("${query.title} ${query.artists.joinToString(" ")}".trim(), "UTF-8")
         val url = "https://itunes.apple.com/search?term=$q&country=$storefront&media=music&entity=song&limit=5"
-        val res = runCatching { host.http(HttpRequest(url = url)) }.getOrNull() ?: return null
-        if (res.code !in 200..299) return null
-        val root = runCatching { json.parseToJsonElement(res.text).jsonObject }.getOrNull() ?: return null
-        return root["results"]?.jsonArray?.firstOrNull()?.jsonObject?.get("trackId")?.jsonPrimitive?.content
+        val res = runCatching { host.http(HttpRequest(url = url)) }.getOrNull() ?: return emptyList()
+        if (res.code !in 200..299) return emptyList()
+        val root = runCatching { json.parseToJsonElement(res.text).jsonObject }.getOrNull() ?: return emptyList()
+        val results = root["results"]?.jsonArray ?: return emptyList()
+        return results.mapNotNull { it.jsonObject["trackId"]?.jsonPrimitive?.content }.take(3)
     }
 
     private fun fetchPublicDevToken(): String {
