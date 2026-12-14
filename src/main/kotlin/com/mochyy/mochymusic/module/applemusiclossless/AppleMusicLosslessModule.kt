@@ -259,7 +259,7 @@ open class AppleMusicLosslessModule(
 
     private fun resolveTier(matched: MatchedTrack, tier: QualityTier): ResolveResult {
         val wrapperUrl = setting(KEY_WRAPPER_URL, "https://g61-nuvio-beta.hf.space").trim().trimEnd('/')
-        val token = setting(KEY_MEDIA_USER_TOKEN).trim()
+        val token = setting(KEY_MEDIA_USER_TOKEN).trim().ifEmpty { AppleTokenBridge.loadUserToken(host) }
         val auth = setting(KEY_WRAPPER_AUTH).trim()
         val storefront = setting(KEY_STOREFRONT, "us").trim().ifEmpty { "us" }
 
