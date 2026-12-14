@@ -63,9 +63,9 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
         fieldValues[key] ?: host.storage.get(key) ?: fallback
 
     override val signIn = SignInSpec(
-        startUrl = "https://music.apple.com",
-        origins = listOf("https://music.apple.com", "https://amp-api.music.apple.com"),
-        sessionOrigins = setOf("https://music.apple.com", "https://idmsa.apple.com"),
+        startUrl = "https://music.apple.com/library/playlists",
+        origins = listOf("https://music.apple.com", "https://idmsa.apple.com", "https://authorize.music.apple.com", "https://www.apple.com"),
+        sessionOrigins = setOf("https://music.apple.com"),
         desktopSite = false,
         title = "Sign in to Apple Music",
         subtitle = "Sign in with your Apple ID to capture your media-user-token automatically.",
