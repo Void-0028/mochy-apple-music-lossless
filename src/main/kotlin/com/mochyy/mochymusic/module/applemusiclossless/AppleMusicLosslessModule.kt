@@ -302,12 +302,15 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
         if (userToken.isEmpty()) {
             return ResolveResult.Unavailable("Missing media-user-token for ${tier.label}")
         }
-        val devToken = setting(KEY_DEV_TOKEN).trim()
+        val devToken = setting(KEY_DEV_TOKEN).trim().ifEmpty { fetchPublicDevToken() }
+        if (devToken.isEmpty()) {
+            return ResolveResult.Unavailable("Could not obtain Apple Music developer token for ${tier.label}")
+        }
         val headers = buildMap {
             put("Media-User-Token", userToken)
             put("Origin", "https://music.apple.com")
             put("Referer", "https://music.apple.com/")
-            if (devToken.isNotEmpty()) put("Authorization", "Bearer $devToken")
+            put("Authorization", "Bearer $devToken")
         }
         val payload = buildJsonObject {
             put("salableAdamId", matched.id)
@@ -393,6 +396,19 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
                 codec = if (tier == QualityTier.AAC_HE) "HE-AAC" else "AAC",
             )
         )
+    }
+
+    private fun fetchPublicDevToken(): String {
+        val html = runCatching {
+            host.http(HttpRequest(url = "https://music.apple.com/us/browse")).text
+        }.getOrNull() ?: return ""
+        val jsPath = Regex("""/assets/index[^"']+\.js""").find(html)?.value ?: return ""
+        val js = runCatching {
+            host.http(HttpRequest(url = "https://music.apple.com$jsPath")).text
+        }.getOrNull() ?: return ""
+        val token = Regex("""eyJh[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+""").find(js)?.value ?: return ""
+        host.storage.set(KEY_DEV_TOKEN, token)
+        return token
     }
 
     override suspend fun diagnose(
