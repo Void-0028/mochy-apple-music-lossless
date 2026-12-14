@@ -193,10 +193,26 @@ open class AppleMusicLosslessModule(
     }
 
     private fun searchCandidates(query: TrackQuery): List<MatchedTrack> {
+        val cleanTitle = query.title.substringBefore(" - ").substringBefore(" (feat.").trim()
+        val firstArtist = query.artists.firstOrNull()?.trim().orEmpty()
+        val queries = listOf(
+            "${query.title} ${query.artists.joinToString(" ")}".trim(),
+            "$cleanTitle $firstArtist".trim(),
+            cleanTitle,
+        ).distinct().filter { it.isNotEmpty() }
+
+        for (qStr in queries) {
+            val found = runSearchQuery(qStr, query.title)
+            if (found.isNotEmpty()) return found
+        }
+        return emptyList()
+    }
+
+    private fun runSearchQuery(rawQuery: String, originalTitle: String): List<MatchedTrack> {
         val storefront = setting(KEY_STOREFRONT, "in").trim().ifEmpty { "in" }
         val devToken = AppleTokenBridge.getDevToken(host)
-        val q = URLEncoder.encode("${query.title} ${query.artists.joinToString(" ")}".trim(), "UTF-8")
-        val titleNorm = query.title.lowercase().trim()
+        val q = URLEncoder.encode(rawQuery, "UTF-8")
+        val titleNorm = originalTitle.lowercase().trim()
 
         if (devToken.isNotEmpty()) {
             val ampUrl = "https://amp-api.music.apple.com/v1/catalog/$storefront/search?term=$q&types=songs&limit=8"
