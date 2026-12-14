@@ -18,6 +18,7 @@ import com.mochyy.mochymusic.module.StreamFormat
 import com.mochyy.mochymusic.module.StreamOption
 import com.mochyy.mochymusic.module.TrackQuery
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.net.URLEncoder
@@ -29,10 +30,6 @@ import java.net.URLEncoder
  * - Dolby Atmos (EC-3 / AC-4)
  * - AAC High Quality (256 kbps)
  * - AAC High Efficiency / Low Quality (64 kbps)
- *
- * Every aspect—including the exact 5-slot quality priority order, wrapper URL,
- * credentials, storefront, and fallback behavior—is configurable in Mochy's
- * module settings.
  */
 class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
 
@@ -49,52 +46,54 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
 
     private lateinit var host: ModuleHost
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    @Volatile
+    private var fieldValues: Map<String, String> = emptyMap()
 
-    override fun init(host: ModuleHost) {
+    override fun attach(host: ModuleHost) {
         this.host = host
     }
+
+    override fun onFields(values: Map<String, String>) {
+        fieldValues = values
+    }
+
+    private fun setting(key: String, fallback: String = ""): String =
+        fieldValues[key] ?: host.storage.get(key) ?: fallback
 
     override val fields: List<ModuleField> = listOf(
         ModuleField(
             id = KEY_WRAPPER_URL,
             label = "Wrapper Server URL",
             kind = FieldKind.Text,
-            defaultValue = "http://127.0.0.1:10020",
+            default = "https://g61-nuvio-beta.hf.space",
             hint = "Local or remote FairPlay wrapper URL for Lossless / Hi-Res / Atmos",
         ),
         ModuleField(
             id = KEY_WRAPPER_AUTH,
             label = "Wrapper Auth Token (Optional)",
             kind = FieldKind.Text,
-            defaultValue = "",
+            default = "",
             hint = "Bearer token or API key if your wrapper requires authentication",
         ),
         ModuleField(
             id = KEY_MEDIA_USER_TOKEN,
             label = "Apple Music media-user-token",
             kind = FieldKind.Text,
-            defaultValue = "",
+            default = "",
             hint = "Your Apple Music subscription media-user-token",
         ),
         ModuleField(
             id = KEY_STOREFRONT,
             label = "Storefront / Region",
             kind = FieldKind.Text,
-            defaultValue = "us",
+            default = "us",
             hint = "2-letter Apple Music storefront code (e.g. us, gb, jp, in)",
-        ),
-        ModuleField(
-            id = KEY_PREFER_DIRECT_AAC,
-            label = "Direct Widevine for AAC-HQ / AAC-HE",
-            kind = FieldKind.Toggle,
-            defaultValue = "true",
-            hint = "Stream AAC tiers directly via Widevine without needing the wrapper",
         ),
         ModuleField(
             id = KEY_FALLBACK_ON_ERROR,
             label = "Fallback to Next Tier on Error",
             kind = FieldKind.Toggle,
-            defaultValue = "true",
+            default = "true",
             hint = "If a tier fails or wrapper is offline, try the next configured priority",
         ),
     )
@@ -111,54 +110,55 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
         ModuleChoice(KEY_TIER_5, "Priority 5 (Fallback 4)", tierOptions),
     )
 
-    fun configuredPriorityOrder(): List<QualityTier> {
+    fun configuredPriorityOrder(picks: Map<String, String> = emptyMap()): List<QualityTier> {
         val slots = listOf(
-            host.storage.getString(KEY_TIER_1) ?: QualityTier.HI_RES_LOSSLESS.id,
-            host.storage.getString(KEY_TIER_2) ?: QualityTier.LOSSLESS.id,
-            host.storage.getString(KEY_TIER_3) ?: QualityTier.ATMOS.id,
-            host.storage.getString(KEY_TIER_4) ?: QualityTier.AAC_HQ.id,
-            host.storage.getString(KEY_TIER_5) ?: QualityTier.AAC_HE.id,
+            picks[KEY_TIER_1] ?: setting(KEY_TIER_1, QualityTier.HI_RES_LOSSLESS.id),
+            picks[KEY_TIER_2] ?: setting(KEY_TIER_2, QualityTier.LOSSLESS.id),
+            picks[KEY_TIER_3] ?: setting(KEY_TIER_3, QualityTier.ATMOS.id),
+            picks[KEY_TIER_4] ?: setting(KEY_TIER_4, QualityTier.AAC_HQ.id),
+            picks[KEY_TIER_5] ?: setting(KEY_TIER_5, QualityTier.AAC_HE.id),
         )
         return QualityPriorityResolver.resolveOrder(slots)
     }
 
-    override suspend fun search(query: TrackQuery): List<MatchedTrack> {
-        val storefront = (host.storage.getString(KEY_STOREFRONT) ?: "us").trim().ifEmpty { "us" }
+    private fun searchFirstTrack(query: TrackQuery): MatchedTrack? {
+        val storefront = setting(KEY_STOREFRONT, "us").trim().ifEmpty { "us" }
         val q = URLEncoder.encode("${query.title} ${query.artist}".trim(), "UTF-8")
-        val url = "https://itunes.apple.com/search?term=$q&country=$storefront&media=music&entity=song&limit=10"
-        val res = host.http(HttpRequest(url = url))
-        if (res.code !in 200..299) return emptyList()
+        val url = "https://itunes.apple.com/search?term=$q&country=$storefront&media=music&entity=song&limit=5"
+        val res = runCatching { host.http(HttpRequest(url = url)) }.getOrNull() ?: return null
+        if (res.code !in 200..299) return null
 
-        val root = runCatching { json.parseToJsonElement(res.text()).jsonObject }.getOrNull() ?: return emptyList()
-        val results = root["results"] as? kotlinx.serialization.json.JsonArray ?: return emptyList()
-        return results.mapNotNull { elem ->
-            val obj = elem.jsonObject
-            val id = obj["trackId"]?.jsonPrimitive?.content ?: return@mapNotNull null
-            val title = obj["trackName"]?.jsonPrimitive?.content ?: return@mapNotNull null
-            val artist = obj["artistName"]?.jsonPrimitive?.content ?: ""
-            val album = obj["collectionName"]?.jsonPrimitive?.content
-            val durationMs = obj["trackTimeMillis"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
-            MatchedTrack(
-                id = id,
-                title = title,
-                artist = artist,
-                album = album,
-                durationMs = durationMs,
-            )
-        }
+        val root = runCatching { json.parseToJsonElement(res.text).jsonObject }.getOrNull() ?: return null
+        val results = root["results"] as? JsonArray ?: return null
+        val obj = results.firstOrNull()?.jsonObject ?: return null
+        val id = obj["trackId"]?.jsonPrimitive?.content ?: return null
+        val title = obj["trackName"]?.jsonPrimitive?.content ?: return null
+        val artist = obj["artistName"]?.jsonPrimitive?.content ?: ""
+        val album = obj["collectionName"]?.jsonPrimitive?.content
+        val durationMs = obj["trackTimeMillis"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+        return MatchedTrack(
+            id = id,
+            title = title,
+            artist = artist,
+            album = album,
+            durationMs = durationMs,
+        )
     }
 
-    override suspend fun resolve(track: MatchedTrack): ResolveResult {
-        val order = configuredPriorityOrder()
+    override suspend fun resolve(track: TrackQuery, picks: Map<String, String>): ResolveResult {
+        val order = configuredPriorityOrder(picks)
         if (order.isEmpty()) {
             return ResolveResult.Unavailable("All quality tiers are disabled in module settings.")
         }
 
-        val fallback = host.storage.getString(KEY_FALLBACK_ON_ERROR)?.toBooleanStrictOrNull() ?: true
+        val matched = searchFirstTrack(track)
+            ?: return ResolveResult.NotFound("No matching Apple Music track found for '${track.title}'.")
+
+        val fallback = setting(KEY_FALLBACK_ON_ERROR, "true").toBooleanStrictOrNull() ?: true
         var lastError = "No stream resolved"
 
         for (tier in order) {
-            val attempt = resolveTier(track.id, tier)
+            val attempt = resolveTier(matched, tier)
             if (attempt is ResolveResult.Found) return attempt
             if (attempt is ResolveResult.Unavailable) lastError = attempt.reason
             if (!fallback) return attempt
@@ -167,22 +167,22 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
         return ResolveResult.Unavailable(lastError)
     }
 
-    private suspend fun resolveTier(trackId: String, tier: QualityTier): ResolveResult {
-        val wrapperUrl = (host.storage.getString(KEY_WRAPPER_URL) ?: "").trim().trimEnd('/')
+    private fun resolveTier(matched: MatchedTrack, tier: QualityTier): ResolveResult {
+        val wrapperUrl = setting(KEY_WRAPPER_URL).trim().trimEnd('/')
         if (wrapperUrl.isEmpty()) {
             return ResolveResult.Unavailable("Wrapper Server URL is not configured for ${tier.label}.")
         }
 
-        val token = (host.storage.getString(KEY_MEDIA_USER_TOKEN) ?: "").trim()
-        val auth = (host.storage.getString(KEY_WRAPPER_AUTH) ?: "").trim()
-        val storefront = (host.storage.getString(KEY_STOREFRONT) ?: "us").trim().ifEmpty { "us" }
+        val token = setting(KEY_MEDIA_USER_TOKEN).trim()
+        val auth = setting(KEY_WRAPPER_AUTH).trim()
+        val storefront = setting(KEY_STOREFRONT, "us").trim().ifEmpty { "us" }
 
         val headers = buildMap {
             if (auth.isNotEmpty()) put("Authorization", "Bearer $auth")
             if (token.isNotEmpty()) put("Media-User-Token", token)
         }
 
-        val endpoint = "$wrapperUrl/api/v1/stream?id=$trackId&quality=${tier.codecHint}&storefront=$storefront"
+        val endpoint = "$wrapperUrl/api/v1/stream?id=${matched.id}&quality=${tier.codecHint}&storefront=$storefront"
         val res = runCatching { host.http(HttpRequest(url = endpoint, headers = headers)) }
             .getOrElse { return ResolveResult.Unavailable("Wrapper unreachable: ${it.message}") }
 
@@ -190,7 +190,7 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
             return ResolveResult.Unavailable("Wrapper returned HTTP ${res.code} for ${tier.label}")
         }
 
-        val body = runCatching { json.parseToJsonElement(res.text()).jsonObject }.getOrNull()
+        val body = runCatching { json.parseToJsonElement(res.text).jsonObject }.getOrNull()
             ?: return ResolveResult.Unavailable("Invalid JSON from wrapper")
 
         val streamUrl = body["url"]?.jsonPrimitive?.content
@@ -202,44 +202,64 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
             else -> StreamFormat.Progressive
         }
 
+        val codec = when (tier) {
+            QualityTier.HI_RES_LOSSLESS, QualityTier.LOSSLESS -> "ALAC"
+            QualityTier.ATMOS -> "Atmos"
+            QualityTier.AAC_HQ -> "AAC"
+            QualityTier.AAC_HE -> "HE-AAC"
+        }
+
         return ResolveResult.Found(
             SourceStream(
                 url = streamUrl,
                 format = format,
                 headers = headers,
+                sourceLabel = "Apple Music",
+                qualityLabel = tier.label,
+                matched = matched,
+                codec = codec,
             )
         )
     }
 
-    override suspend fun diagnose(): List<DiagnosticStep> {
-        val steps = mutableListOf<DiagnosticStep>()
-        val order = configuredPriorityOrder()
-        steps += DiagnosticStep(
-            name = "Quality Priority Order",
-            ok = order.isNotEmpty(),
-            detail = if (order.isEmpty()) "No tiers enabled" else order.joinToString(" -> ") { it.label },
+    override suspend fun diagnose(
+        track: TrackQuery,
+        picks: Map<String, String>,
+        report: (DiagnosticStep) -> Unit,
+    ): ResolveResult {
+        val order = configuredPriorityOrder(picks)
+        report(
+            DiagnosticStep(
+                name = "Quality Priority Order",
+                ok = order.isNotEmpty(),
+                detail = if (order.isEmpty()) "No tiers enabled" else order.joinToString(" -> ") { it.label },
+            )
         )
 
-        val token = (host.storage.getString(KEY_MEDIA_USER_TOKEN) ?: "").trim()
-        steps += DiagnosticStep(
-            name = "Apple Music Token",
-            ok = token.isNotEmpty(),
-            detail = if (token.isNotEmpty()) "media-user-token configured" else "Missing media-user-token",
+        val token = setting(KEY_MEDIA_USER_TOKEN).trim()
+        report(
+            DiagnosticStep(
+                name = "Apple Music Token",
+                ok = token.isNotEmpty(),
+                detail = if (token.isNotEmpty()) "media-user-token configured" else "Missing media-user-token",
+            )
         )
 
-        val wrapperUrl = (host.storage.getString(KEY_WRAPPER_URL) ?: "").trim().trimEnd('/')
+        val wrapperUrl = setting(KEY_WRAPPER_URL).trim().trimEnd('/')
         val wrapperOk = if (wrapperUrl.isEmpty()) {
             false
         } else {
             runCatching { host.http(HttpRequest(url = "$wrapperUrl/health")).code in 200..299 }.getOrDefault(false)
         }
-        steps += DiagnosticStep(
-            name = "Wrapper Server",
-            ok = wrapperOk,
-            detail = if (wrapperOk) "Reachable at $wrapperUrl" else "Unreachable or not configured ($wrapperUrl)",
+        report(
+            DiagnosticStep(
+                name = "Wrapper Server",
+                ok = wrapperOk,
+                detail = if (wrapperOk) "Reachable at $wrapperUrl" else "Unreachable or not configured ($wrapperUrl)",
+            )
         )
 
-        return steps
+        return resolve(track, picks)
     }
 
     companion object {
@@ -248,7 +268,6 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
         const val KEY_WRAPPER_AUTH = "wrapper_auth"
         const val KEY_MEDIA_USER_TOKEN = "media_user_token"
         const val KEY_STOREFRONT = "storefront"
-        const val KEY_PREFER_DIRECT_AAC = "prefer_direct_aac"
         const val KEY_FALLBACK_ON_ERROR = "fallback_on_wrapper_error"
         const val KEY_TIER_1 = "tier_1"
         const val KEY_TIER_2 = "tier_2"
