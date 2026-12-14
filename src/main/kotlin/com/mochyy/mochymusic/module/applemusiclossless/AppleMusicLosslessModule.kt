@@ -136,8 +136,8 @@ open class AppleMusicLosslessModule(
             id = KEY_WRAPPER_URL,
             label = "Wrapper Server URL",
             kind = FieldKind.Text,
-            default = "https://g61-nuvio-beta.hf.space",
-            hint = "Local or remote FairPlay wrapper URL for Lossless / Hi-Res / Atmos",
+            default = DEFAULT_WRAPPER_URL,
+            hint = "Cloudflare Worker or Hugging Face wrapper URL",
         ),
         ModuleField(
             id = KEY_WRAPPER_AUTH,
@@ -565,7 +565,7 @@ open class AppleMusicLosslessModule(
 
     companion object {
         const val ID = "applemusic-lossless"
-        const val DEFAULT_WRAPPER_URL = "https://g61-nuvio-beta.hf.space"
+        const val DEFAULT_WRAPPER_URL = "https://mochy-apple-music-wrapper.dash-cloudflare-com-capillary047.workers.dev"
         const val KEY_WRAPPER_URL = "wrapper_url"
         const val KEY_WRAPPER_AUTH = "wrapper_auth"
         const val KEY_MEDIA_USER_TOKEN = "media_user_token"
