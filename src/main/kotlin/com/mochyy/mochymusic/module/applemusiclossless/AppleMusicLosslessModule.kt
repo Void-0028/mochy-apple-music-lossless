@@ -208,13 +208,37 @@ open class AppleMusicLosslessModule(
         ).distinct().filter { it.isNotEmpty() }
 
         for (qStr in queries) {
-            val found = runSearchQuery(qStr, query.title)
+            val found = runSearchQuery(qStr, query.title, query.artists, query.durationMs)
             if (found.isNotEmpty()) return found
         }
         return emptyList()
     }
 
-    private fun runSearchQuery(rawQuery: String, originalTitle: String): List<Candidate> {
+    private fun normalize(s: String): String =
+        s.lowercase().replace(Regex("""[^a-z0-9\p{L}\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+
+    private fun titleMatches(candidate: String, target: String): Boolean {
+        val c = normalize(candidate.substringBefore(" - ").substringBefore(" (feat."))
+        val t = normalize(target.substringBefore(" - ").substringBefore(" (feat."))
+        if (c.isEmpty() || t.isEmpty()) return false
+        return c == t || c.contains(t) || t.contains(c)
+    }
+
+    private fun artistMatches(candidateArtist: String, targetArtists: List<String>): Boolean {
+        if (targetArtists.isEmpty()) return true
+        val c = normalize(candidateArtist)
+        return targetArtists.any { a ->
+            val na = normalize(a)
+            na.isNotEmpty() && (c.contains(na) || na.contains(c))
+        }
+    }
+
+    private fun runSearchQuery(
+        rawQuery: String,
+        originalTitle: String,
+        targetArtists: List<String>,
+        targetDurationMs: Long?,
+    ): List<Candidate> {
         val storefront = setting(KEY_STOREFRONT, "in").trim().ifEmpty { "in" }
         val devToken = AppleTokenBridge.getDevToken(host)
         val q = URLEncoder.encode(rawQuery, "UTF-8")
@@ -243,12 +267,15 @@ open class AppleMusicLosslessModule(
                         val attrs = obj["attributes"]?.jsonObject ?: return@mapNotNull null
                         val title = attrs["name"]?.jsonPrimitive?.content ?: return@mapNotNull null
                         val artist = attrs["artistName"]?.jsonPrimitive?.content ?: ""
+                        if (!titleMatches(title, originalTitle) || !artistMatches(artist, targetArtists)) return@mapNotNull null
                         val album = attrs["albumName"]?.jsonPrimitive?.content
                         val durationMs = attrs["durationInMillis"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
                         val explicit = attrs["contentRating"]?.jsonPrimitive?.content == "explicit"
                         val traits = attrs["audioTraits"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content }?.toSet() ?: emptySet()
+                        val durationBonus = if (targetDurationMs != null && durationMs > 0 && kotlin.math.abs(durationMs - targetDurationMs) <= 10_000) 2 else 0
                         val score = (if (title.lowercase().trim() == titleNorm) 4 else 0) +
                             (if (explicit) 3 else 0) +
+                            durationBonus +
                             (if ("atmos" in traits) 2 else 0) +
                             (if ("hi-res-lossless" in traits) 1 else 0)
                         score to Candidate(
@@ -279,6 +306,7 @@ open class AppleMusicLosslessModule(
             val id = obj["trackId"]?.jsonPrimitive?.content ?: return@mapNotNull null
             val title = obj["trackName"]?.jsonPrimitive?.content ?: return@mapNotNull null
             val artist = obj["artistName"]?.jsonPrimitive?.content ?: ""
+            if (!titleMatches(title, originalTitle) || !artistMatches(artist, targetArtists)) return@mapNotNull null
             val album = obj["collectionName"]?.jsonPrimitive?.content
             val durationMs = obj["trackTimeMillis"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
             val explicit = obj["trackExplicitness"]?.jsonPrimitive?.content == "explicit"
