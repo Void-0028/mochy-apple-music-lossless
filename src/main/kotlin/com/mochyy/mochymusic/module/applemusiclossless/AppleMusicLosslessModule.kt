@@ -184,25 +184,51 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
         )
     }
 
-    override suspend fun resolve(track: TrackQuery, picks: Map<String, String>): ResolveResult {
+    override suspend fun resolve(track: TrackQuery, picks: Map<String, String>): ResolveResult =
+        resolveInternal(track, picks, report = null)
+
+    private suspend fun resolveInternal(
+        track: TrackQuery,
+        picks: Map<String, String>,
+        report: ((DiagnosticStep) -> Unit)?,
+    ): ResolveResult {
         val order = configuredPriorityOrder(picks)
         if (order.isEmpty()) {
+            report?.invoke(DiagnosticStep("Resolved Quality", false, "All quality tiers are disabled"))
             return ResolveResult.Unavailable("All quality tiers are disabled in module settings.")
         }
 
         val matched = searchFirstTrack(track)
-            ?: return ResolveResult.NotFound("No matching Apple Music track found for '${track.title}'.")
+        if (matched == null) {
+            report?.invoke(DiagnosticStep("Resolved Quality", false, "Track not found on Apple Music"))
+            return ResolveResult.NotFound("No matching Apple Music track found for '${track.title}'.")
+        }
 
         val fallback = setting(KEY_FALLBACK_ON_ERROR, "true").toBooleanStrictOrNull() ?: true
         var lastError = "No stream resolved"
+        val tried = mutableListOf<String>()
 
         for (tier in order) {
             val attempt = resolveTier(matched, tier)
-            if (attempt is ResolveResult.Found) return attempt
-            if (attempt is ResolveResult.Unavailable) lastError = attempt.reason
-            if (!fallback) return attempt
+            if (attempt is ResolveResult.Found) {
+                val summary = if (tried.isEmpty()) {
+                    "${tier.label} (primary)"
+                } else {
+                    "${tier.label} (fallback after: ${tried.joinToString("; ")})"
+                }
+                report?.invoke(DiagnosticStep("Resolved Quality", true, summary))
+                return attempt
+            }
+            val reason = (attempt as? ResolveResult.Unavailable)?.reason ?: "Unavailable"
+            tried += "${tier.label}: $reason"
+            lastError = reason
+            if (!fallback) {
+                report?.invoke(DiagnosticStep("Resolved Quality", false, "${tier.label} failed: $reason"))
+                return attempt
+            }
         }
 
+        report?.invoke(DiagnosticStep("Resolved Quality", false, tried.joinToString(" | ")))
         return ResolveResult.Unavailable(lastError)
     }
 
@@ -298,7 +324,7 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
             )
         )
 
-        return resolve(track, picks)
+        return resolveInternal(track, picks, report)
     }
 
     companion object {
