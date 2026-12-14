@@ -39,12 +39,16 @@ import java.util.Base64
  * - AAC High Quality (256 kbps)
  * - AAC High Efficiency / Low Quality (64 kbps)
  */
-class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
+open class AppleMusicLosslessModule(
+    private val moduleId: String = ID,
+    private val moduleName: String = "Apple Music",
+    private val isHead: Boolean = true,
+) : SourceModule, ModuleFields, ModuleIdentity {
 
     override val info = ModuleInfo(
-        id = ID,
-        name = "Apple Music (Lossless & Atmos)",
-        version = "1.0.0",
+        id = moduleId,
+        name = moduleName,
+        version = "1.2.0",
         description = "Configurable Apple Music source supporting Hi-Res Lossless, Lossless, Dolby Atmos, AAC-HQ, and AAC-HE.",
     )
 
@@ -72,17 +76,20 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
             ?: host.storage.get(key)?.takeIf { it.isNotBlank() }
             ?: fallback
 
-    override val signIn = SignInSpec(
-        startUrl = "https://music.apple.com/library/playlists",
-        origins = listOf("https://music.apple.com", "https://idmsa.apple.com", "https://authorize.music.apple.com", "https://www.apple.com"),
-        sessionOrigins = setOf("https://music.apple.com"),
-        desktopSite = false,
-        title = "Sign in to Apple Music",
-        subtitle = "Sign in with your Apple ID to capture your media-user-token automatically.",
-    )
+    override val signIn: SignInSpec? = if (isHead) {
+        SignInSpec(
+            startUrl = "https://music.apple.com/library/playlists",
+            origins = listOf("https://music.apple.com", "https://idmsa.apple.com", "https://authorize.music.apple.com", "https://www.apple.com"),
+            sessionOrigins = setOf("https://music.apple.com"),
+            desktopSite = false,
+            title = "Sign in to Apple Music",
+            subtitle = "Sign in with your Apple ID to capture your media-user-token automatically.",
+        )
+    } else null
 
     override fun accountState(): AccountState {
-        val token = setting(KEY_MEDIA_USER_TOKEN).trim()
+        if (!isHead) return super.accountState()
+        val token = setting(KEY_MEDIA_USER_TOKEN).trim().ifEmpty { AppleTokenBridge.userToken }
         return if (token.isNotEmpty()) AccountState.SignedIn("Apple Music Connected") else AccountState.SignedOut
     }
 
