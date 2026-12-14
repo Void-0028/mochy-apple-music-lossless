@@ -24,6 +24,7 @@ import com.mochyy.mochymusic.module.TrackQuery
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -280,7 +281,9 @@ open class AppleMusicLosslessModule(
                 if (token.isNotEmpty()) put("Media-User-Token", token)
             }
             val endpoint = "$wrapperUrl/api/v1/stream?id=${matched.id}&quality=${tier.codecHint}&storefront=$storefront"
-            val res = runCatching { host.http(HttpRequest(url = endpoint, headers = headers)) }.getOrNull()
+            val req = HttpRequest(url = endpoint, headers = headers)
+            val res = runCatching { host.http(req) }.getOrNull()
+                ?: runCatching { host.http(req) }.getOrNull()
             if (res != null && res.code in 200..299) {
                 val body = runCatching { json.parseToJsonElement(res.text).jsonObject }.getOrNull()
                 val streamUrl = body?.get("url")?.jsonPrimitive?.content
@@ -290,11 +293,17 @@ open class AppleMusicLosslessModule(
                         "dash" -> StreamFormat.Dash
                         else -> StreamFormat.Progressive
                     }
-                    val codec = when (tier) {
+                    val actualSampleRate = body["sample_rate_hz"]?.jsonPrimitive?.intOrNull
+                    val actualQualityLabel = body["quality_label"]?.jsonPrimitive?.content ?: tier.label
+                    val actualCodec = body["codec"]?.jsonPrimitive?.content ?: when (tier) {
                         QualityTier.HI_RES_LOSSLESS, QualityTier.LOSSLESS -> "ALAC"
                         QualityTier.ATMOS -> "Atmos"
                         QualityTier.AAC_HQ -> "AAC"
                         QualityTier.AAC_HE -> "HE-AAC"
+                    }
+                    // Apple Music standard: Hi-Res Lossless is strictly > 48 kHz
+                    if (tier == QualityTier.HI_RES_LOSSLESS && actualSampleRate != null && actualSampleRate <= 48000) {
+                        return ResolveResult.Unavailable("Track is ${actualSampleRate / 1000} kHz (not Hi-Res > 48 kHz)")
                     }
                     return ResolveResult.Found(
                         SourceStream(
@@ -302,9 +311,10 @@ open class AppleMusicLosslessModule(
                             format = format,
                             headers = headers,
                             sourceLabel = "Apple Music",
-                            qualityLabel = tier.label,
+                            qualityLabel = actualQualityLabel,
                             matched = matched,
-                            codec = codec,
+                            codec = actualCodec,
+                            sampleRateHz = actualSampleRate,
                         )
                     )
                 }
@@ -464,17 +474,34 @@ open class AppleMusicLosslessModule(
             .trim()
             .trimEnd('/')
         val auth = setting(KEY_WRAPPER_AUTH).trim().ifEmpty { AppleTokenBridge.loadWrapperAuth(host) }
+        var wrapperDetail = "Not configured"
         val wrapperOk = if (wrapperUrl.isEmpty()) {
             false
         } else {
             val h = if (auth.isNotEmpty()) mapOf("Authorization" to "Bearer $auth") else emptyMap()
-            runCatching { host.http(HttpRequest(url = "$wrapperUrl/health", headers = h)).code in 200..299 }.getOrDefault(false)
+            val healthReq = HttpRequest(url = "$wrapperUrl/health", headers = h)
+            val attempt = runCatching { host.http(healthReq) }.recoverCatching { host.http(healthReq) }
+            attempt.fold(
+                onSuccess = { r ->
+                    if (r.code in 200..299) {
+                        wrapperDetail = "Reachable at $wrapperUrl"
+                        true
+                    } else {
+                        wrapperDetail = "HTTP ${r.code} from $wrapperUrl"
+                        false
+                    }
+                },
+                onFailure = { e ->
+                    wrapperDetail = "Error reaching $wrapperUrl: ${e.message ?: e::class.simpleName}"
+                    false
+                }
+            )
         }
         report(
             DiagnosticStep(
                 name = "Wrapper Server",
                 ok = wrapperOk,
-                detail = if (wrapperOk) "Reachable at $wrapperUrl" else "Unreachable or not configured ($wrapperUrl)",
+                detail = wrapperDetail,
             )
         )
 
