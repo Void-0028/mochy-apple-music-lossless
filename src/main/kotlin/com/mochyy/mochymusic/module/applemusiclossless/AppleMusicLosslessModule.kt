@@ -60,7 +60,9 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
     }
 
     private fun setting(key: String, fallback: String = ""): String =
-        fieldValues[key] ?: host.storage.get(key) ?: fallback
+        fieldValues[key]?.takeIf { it.isNotBlank() }
+            ?: host.storage.get(key)?.takeIf { it.isNotBlank() }
+            ?: fallback
 
     override val signIn = SignInSpec(
         startUrl = "https://music.apple.com/library/playlists",
