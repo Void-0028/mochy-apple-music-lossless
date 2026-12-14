@@ -104,7 +104,7 @@ open class AppleMusicLosslessModule(
         if (name.equals("media-user-token", ignoreCase = true) && value.isNotBlank()) {
             val t = value.trim()
             host.storage.set(KEY_MEDIA_USER_TOKEN, t)
-            AppleTokenBridge.userToken = t
+            AppleTokenBridge.saveUserToken(host, t)
             return true
         }
         if (name.equals("cookie", ignoreCase = true)) {
@@ -112,7 +112,7 @@ open class AppleMusicLosslessModule(
             val token = match?.groupValues?.getOrNull(1)?.trim()
             if (!token.isNullOrEmpty()) {
                 host.storage.set(KEY_MEDIA_USER_TOKEN, token)
-                AppleTokenBridge.userToken = token
+                AppleTokenBridge.saveUserToken(host, token)
                 return true
             }
         }
