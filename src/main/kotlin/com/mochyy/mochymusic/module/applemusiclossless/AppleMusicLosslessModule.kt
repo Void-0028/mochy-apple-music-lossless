@@ -59,6 +59,8 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
 
     override fun attach(host: ModuleHost) {
         this.host = host
+        setting(KEY_MEDIA_USER_TOKEN).takeIf { it.isNotBlank() }?.let { AppleTokenBridge.userToken = it }
+        setting(KEY_DEV_TOKEN).takeIf { it.isNotBlank() }?.let { AppleTokenBridge.devToken = it }
     }
 
     override fun onFields(values: Map<String, String>) {
@@ -89,10 +91,13 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
             val token = value.trim().removePrefix("Bearer ").removePrefix("bearer ").trim()
             if (token.startsWith("eyJ")) {
                 host.storage.set(KEY_DEV_TOKEN, token)
+                AppleTokenBridge.devToken = token
             }
         }
         if (name.equals("media-user-token", ignoreCase = true) && value.isNotBlank()) {
-            host.storage.set(KEY_MEDIA_USER_TOKEN, value.trim())
+            val t = value.trim()
+            host.storage.set(KEY_MEDIA_USER_TOKEN, t)
+            AppleTokenBridge.userToken = t
             return true
         }
         if (name.equals("cookie", ignoreCase = true)) {
@@ -100,6 +105,7 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
             val token = match?.groupValues?.getOrNull(1)?.trim()
             if (!token.isNullOrEmpty()) {
                 host.storage.set(KEY_MEDIA_USER_TOKEN, token)
+                AppleTokenBridge.userToken = token
                 return true
             }
         }
@@ -136,8 +142,8 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
             id = KEY_STOREFRONT,
             label = "Storefront / Region",
             kind = FieldKind.Text,
-            default = "us",
-            hint = "2-letter Apple Music storefront code (e.g. us, gb, jp, in)",
+            default = "in",
+            hint = "2-letter Apple Music storefront code (e.g. in, us, gb, jp)",
         ),
         ModuleField(
             id = KEY_FALLBACK_ON_ERROR,
