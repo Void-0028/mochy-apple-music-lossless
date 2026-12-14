@@ -245,7 +245,7 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
     }
 
     private fun resolveTier(matched: MatchedTrack, tier: QualityTier): ResolveResult {
-        val wrapperUrl = setting(KEY_WRAPPER_URL).trim().trimEnd('/')
+        val wrapperUrl = setting(KEY_WRAPPER_URL, "https://g61-nuvio-beta.hf.space").trim().trimEnd('/')
         val token = setting(KEY_MEDIA_USER_TOKEN).trim()
         val auth = setting(KEY_WRAPPER_AUTH).trim()
         val storefront = setting(KEY_STOREFRONT, "us").trim().ifEmpty { "us" }
@@ -434,7 +434,7 @@ class AppleMusicLosslessModule : SourceModule, ModuleFields, ModuleIdentity {
             )
         )
 
-        val wrapperUrl = setting(KEY_WRAPPER_URL).trim().trimEnd('/')
+        val wrapperUrl = setting(KEY_WRAPPER_URL, "https://g61-nuvio-beta.hf.space").trim().trimEnd('/')
         val auth = setting(KEY_WRAPPER_AUTH).trim()
         val wrapperOk = if (wrapperUrl.isEmpty()) {
             false
