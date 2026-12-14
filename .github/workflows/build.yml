@@ -14,18 +14,11 @@ jobs:
         with:
           path: module
 
-      - name: Checkout Mochy-Music (modules:api)
+      - name: Checkout Mochy-Music
         uses: actions/checkout@v4
         with:
           repository: realidkroo/Mochy-Music
           path: mochy
-          sparse-checkout: |
-            modules/api
-            gradle
-            gradlew
-            build.gradle.kts
-            settings.gradle.kts
-            gradle.properties
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -33,21 +26,22 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Build module
-        working-directory: module
+      - name: Build module inside Mochy-Music workspace
         run: |
-          gradle build --no-daemon
+          cp -r module mochy/modules/applemusic-lossless
+          echo 'include(":modules:applemusic-lossless")' >> mochy/settings.gradle.kts
+          cd mochy
+          ./gradlew :modules:applemusic-lossless:build --no-daemon
 
       - name: Package .mochypck
-        working-directory: module
         run: |
           mkdir -p dist
-          cp pack.json dist/
-          cp build/libs/*.jar dist/
+          cp module/pack.json dist/
+          cp mochy/modules/applemusic-lossless/build/libs/*.jar dist/
           cd dist && zip -r ../applemusic-lossless.mochypck .
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: applemusic-lossless-mochypck
-          path: module/applemusic-lossless.mochypck
+          path: applemusic-lossless.mochypck
