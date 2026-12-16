@@ -399,11 +399,6 @@ open class AppleMusicLosslessModule(
         val auth = setting(KEY_WRAPPER_AUTH).trim().ifEmpty { AppleTokenBridge.loadWrapperAuth(host) }
         val storefront = setting(KEY_STOREFRONT, "in").trim().ifEmpty { "in" }
 
-        // AAC Low Quality / HE (64 kbps) is only served accurately via direct Widevine 28:ctrp64 (Hiro only has 256k AAC)
-        if (tier == QualityTier.AAC_HE) {
-            return resolveDirectWidevineAac(matched, tier, token)
-        }
-
         if (wrapperUrl.isNotEmpty()) {
             val headers = buildMap {
                 if (auth.isNotEmpty()) put("Authorization", "Bearer $auth")
