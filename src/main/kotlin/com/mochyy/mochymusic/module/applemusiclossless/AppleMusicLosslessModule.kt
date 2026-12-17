@@ -401,6 +401,7 @@ open class AppleMusicLosslessModule(
 
         if (wrapperUrl.isNotEmpty()) {
             val headers = buildMap {
+                put("User-Agent", BROWSER_UA)
                 if (auth.isNotEmpty()) put("Authorization", "Bearer $auth")
                 if (token.isNotEmpty()) put("Media-User-Token", token)
             }
@@ -591,7 +592,10 @@ open class AppleMusicLosslessModule(
         val wrapperOk = if (wrapperUrl.isEmpty()) {
             false
         } else {
-            val h = if (auth.isNotEmpty()) mapOf("Authorization" to "Bearer $auth") else emptyMap()
+            val h = buildMap {
+                put("User-Agent", BROWSER_UA)
+                if (auth.isNotEmpty()) put("Authorization", "Bearer $auth")
+            }
             val healthReq = HttpRequest(url = "$wrapperUrl/health", headers = h)
             val attempt = runCatching { host.http(healthReq) }.recoverCatching { host.http(healthReq) }
             attempt.fold(
@@ -623,6 +627,7 @@ open class AppleMusicLosslessModule(
 
     companion object {
         const val ID = "applemusic-lossless"
+        const val BROWSER_UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
         const val DEFAULT_WRAPPER_URL = "https://mochy-apple-music-wrapper.dash-cloudflare-com-capillary047.workers.dev"
         const val KEY_WRAPPER_URL = "wrapper_url"
         const val KEY_WRAPPER_AUTH = "wrapper_auth"
