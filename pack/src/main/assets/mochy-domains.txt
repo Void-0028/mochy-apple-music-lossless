@@ -1,0 +1,10 @@
+itunes.apple.com
+amp-api.music.apple.com
+music.apple.com
+play.music.apple.com
+play.itunes.apple.com
+idmsa.apple.com
+authorize.music.apple.com
+www.apple.com
+mochy-apple-music-wrapper.dash-cloudflare-com-capillary047.workers.dev
+g61-nuvio-beta.hf.space
