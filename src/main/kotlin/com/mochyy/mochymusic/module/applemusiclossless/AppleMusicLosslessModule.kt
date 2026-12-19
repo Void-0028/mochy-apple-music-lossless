@@ -6,6 +6,7 @@ import com.mochyy.mochymusic.module.FieldKind
 import com.mochyy.mochymusic.module.HttpRequest
 import com.mochyy.mochymusic.module.LicenseServer
 import com.mochyy.mochymusic.module.MatchedTrack
+import com.mochyy.mochymusic.module.ModuleArt
 import com.mochyy.mochymusic.module.ModuleChoice
 import com.mochyy.mochymusic.module.ModuleFeature
 import com.mochyy.mochymusic.module.ModuleField
@@ -48,7 +49,10 @@ open class AppleMusicLosslessModule(
     private val moduleId: String = ID,
     private val moduleName: String = "Apple Music",
     private val isHead: Boolean = true,
-) : SourceModule, ModuleFields, ModuleIdentity {
+    private val iconUrl: String = "$ICON_BASE/apple-music-1.png",
+) : SourceModule, ModuleFields, ModuleIdentity, ModuleArt {
+
+    override val icon: String? = iconUrl
 
     override val info = ModuleInfo(
         id = moduleId,
@@ -683,6 +687,7 @@ open class AppleMusicLosslessModule(
 
     companion object {
         const val ID = "applemusic-lossless"
+        const val ICON_BASE = "https://raw.githubusercontent.com/Void-0028/mochy-apple-music-lossless/main/icons"
         const val BROWSER_UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
         const val DEFAULT_WRAPPER_URL = "https://mochy-apple-music-wrapper.dash-cloudflare-com-capillary047.workers.dev"
         const val KEY_WRAPPER_URL = "wrapper_url"
