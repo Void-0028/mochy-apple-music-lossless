@@ -682,6 +682,29 @@ open class AppleMusicLosslessModule(
             )
         )
 
+        if (wrapperOk) {
+            val h = buildMap {
+                put("User-Agent", BROWSER_UA)
+                if (auth.isNotEmpty()) put("Authorization", "Bearer $auth")
+            }
+            val statsRes = runCatching { host.http(HttpRequest(url = "$wrapperUrl/cache/stats", headers = h)) }.getOrNull()
+            if (statsRes != null && statsRes.code in 200..299) {
+                val statsJson = runCatching { json.parseToJsonElement(statsRes.text).jsonObject }.getOrNull()
+                if (statsJson != null) {
+                    val count = statsJson["cached_entries"]?.jsonPrimitive?.content ?: "?"
+                    val usedGb = statsJson["used_gb"]?.jsonPrimitive?.content ?: "?"
+                    val capGb = statsJson["cap_gb"]?.jsonPrimitive?.content ?: "40.0"
+                    report(
+                        DiagnosticStep(
+                            name = "Server Cache",
+                            ok = true,
+                            detail = "$count tracks · $usedGb GB / $capGb GB",
+                        )
+                    )
+                }
+            }
+        }
+
         return resolveInternal(track, picks, report)
     }
 
