@@ -57,7 +57,7 @@ open class AppleMusicLosslessModule(
     override val info = ModuleInfo(
         id = moduleId,
         name = moduleName,
-        version = "1.2.0",
+        version = "1.5.2",
         description = "Configurable Apple Music source supporting Hi-Res Lossless, Lossless, Dolby Atmos, AAC-HQ, and AAC-HE.",
     )
 
@@ -107,6 +107,38 @@ open class AppleMusicLosslessModule(
         if (!isHead) return super<SourceModule>.accountState()
         val token = setting(KEY_MEDIA_USER_TOKEN).trim().ifEmpty { AppleTokenBridge.loadUserToken(host) }
         return if (token.isNotEmpty()) AccountState.SignedIn("Apple Music Connected") else AccountState.SignedOut
+    }
+
+    override suspend fun verifyAccount(): AccountState {
+        val cacheInfo = fetchCacheSummary()
+        if (!isHead) {
+            return AccountState.SignedIn(cacheInfo ?: "Ready")
+        }
+        val token = setting(KEY_MEDIA_USER_TOKEN).trim().ifEmpty { AppleTokenBridge.loadUserToken(host) }
+        if (token.isEmpty()) return AccountState.SignedOut
+        val label = if (cacheInfo != null) "Connected · $cacheInfo" else "Apple Music Connected"
+        return AccountState.SignedIn(label)
+    }
+
+    private fun fetchCacheSummary(): String? {
+        val wrapperUrl = setting(KEY_WRAPPER_URL)
+            .ifEmpty { AppleTokenBridge.loadWrapperUrl(host) }
+            .ifEmpty { DEFAULT_WRAPPER_URL }
+            .trim()
+            .trimEnd('/')
+        if (wrapperUrl.isEmpty()) return null
+        val auth = setting(KEY_WRAPPER_AUTH).trim().ifEmpty { AppleTokenBridge.loadWrapperAuth(host) }
+        val h = buildMap {
+            put("User-Agent", BROWSER_UA)
+            if (auth.isNotEmpty()) put("Authorization", "Bearer $auth")
+        }
+        val statsRes = runCatching { host.http(HttpRequest(url = "$wrapperUrl/cache/stats", headers = h)) }.getOrNull() ?: return null
+        if (statsRes.code !in 200..299) return null
+        val statsJson = runCatching { json.parseToJsonElement(statsRes.text).jsonObject }.getOrNull() ?: return null
+        val count = statsJson["cached_entries"]?.jsonPrimitive?.content ?: return null
+        val usedGb = statsJson["used_gb"]?.jsonPrimitive?.content ?: return null
+        val capGb = statsJson["cap_gb"]?.jsonPrimitive?.content ?: "40.0"
+        return "$count tracks ($usedGb/$capGb GB)"
     }
 
     override fun onSignInHeader(name: String, value: String, url: String): Boolean {
