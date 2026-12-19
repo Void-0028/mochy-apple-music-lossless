@@ -3,6 +3,7 @@ package com.mochyy.mochymusic.module.applemusiclossless
 import com.mochyy.mochymusic.module.FieldKind
 import com.mochyy.mochymusic.module.HttpRequest
 import com.mochyy.mochymusic.module.LyricsModule
+import com.mochyy.mochymusic.module.ModuleArt
 import com.mochyy.mochymusic.module.ModuleFeature
 import com.mochyy.mochymusic.module.ModuleField
 import com.mochyy.mochymusic.module.ModuleFields
@@ -28,7 +29,9 @@ import java.util.Locale
  * 2. Line-synced lyrics (Standard LRC)
  * 3. Plain lyrics
  */
-class AppleMusicLyricsModule : LyricsModule, ModuleFields, ModuleIdentity {
+class AppleMusicLyricsModule : LyricsModule, ModuleFields, ModuleIdentity, ModuleArt {
+
+    override val icon: String? = "${AppleMusicLosslessModule.ICON_BASE}/apple-music-lyrics.png"
 
     override val info = ModuleInfo(
         id = ID,
@@ -130,19 +133,54 @@ class AppleMusicLyricsModule : LyricsModule, ModuleFields, ModuleIdentity {
     }
 
     private fun findTrackIds(query: TrackQuery, storefront: String): List<String> {
+        val devToken = AppleTokenBridge.getDevToken(host)
+
+        // 1. Exact ISRC lookup first (matches exact language & recording version)
+        val isrc = query.isrc?.trim().orEmpty()
+        if (isrc.isNotEmpty() && devToken.isNotEmpty()) {
+            val isrcUrl = "https://amp-api.music.apple.com/v1/catalog/$storefront/songs?filter[isrc]=$isrc"
+            val isrcRes = runCatching {
+                host.http(
+                    HttpRequest(
+                        url = isrcUrl,
+                        headers = mapOf(
+                            "Authorization" to "Bearer $devToken",
+                            "Origin" to "https://music.apple.com",
+                        ),
+                    )
+                )
+            }.getOrNull()
+            if (isrcRes != null && isrcRes.code in 200..299) {
+                val root = runCatching { json.parseToJsonElement(isrcRes.text).jsonObject }.getOrNull()
+                val exact = root?.get("data")?.jsonArray?.mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.content }
+                if (!exact.isNullOrEmpty()) return exact.take(4)
+            }
+        }
+
         val cleanTitle = query.title.substringBefore(" - ").substringBefore(" (feat.").trim()
         val firstArtist = query.artists.firstOrNull()?.trim().orEmpty()
+        val albumHint = query.album?.substringBefore(" (")?.trim().orEmpty()
         val queries = listOf(
+            "${query.title} ${query.artists.joinToString(" ")} $albumHint".trim(),
             "${query.title} ${query.artists.joinToString(" ")}".trim(),
+            "$cleanTitle $firstArtist $albumHint".trim(),
             "$cleanTitle $firstArtist".trim(),
             cleanTitle,
         ).distinct().filter { it.isNotEmpty() }
 
         for (qStr in queries) {
-            val found = runLyricsSearch(qStr, storefront, query.title, query.artists)
+            val found = runLyricsSearch(qStr, storefront, query.title, query.artists, query.album)
             if (found.isNotEmpty()) return found
         }
         return emptyList()
+    }
+
+    private fun albumScore(candidateAlbum: String?, targetAlbum: String?): Int {
+        if (targetAlbum.isNullOrBlank() || candidateAlbum.isNullOrBlank()) return 0
+        val c = normalize(candidateAlbum)
+        val t = normalize(targetAlbum)
+        if (c.isEmpty() || t.isEmpty()) return 0
+        return if (c == t || c.contains(t) || t.contains(c)) 6 else -4
     }
 
     private fun normalize(s: String): String =
@@ -169,6 +207,7 @@ class AppleMusicLyricsModule : LyricsModule, ModuleFields, ModuleIdentity {
         storefront: String,
         originalTitle: String,
         targetArtists: List<String>,
+        targetAlbum: String?,
     ): List<String> {
         val q = URLEncoder.encode(rawQuery, "UTF-8")
         val devToken = AppleTokenBridge.getDevToken(host)
@@ -195,9 +234,10 @@ class AppleMusicLyricsModule : LyricsModule, ModuleFields, ModuleIdentity {
                         val attrs = obj["attributes"]?.jsonObject ?: return@mapNotNull null
                         val title = attrs["name"]?.jsonPrimitive?.content ?: return@mapNotNull null
                         val artist = attrs["artistName"]?.jsonPrimitive?.content ?: ""
+                        val album = attrs["albumName"]?.jsonPrimitive?.content
                         if (!titleMatches(title, originalTitle) || !artistMatches(artist, targetArtists)) return@mapNotNull null
-                        id
-                    }.take(4)
+                        albumScore(album, targetAlbum) to id
+                    }.sortedByDescending { it.first }.map { it.second }.take(4)
                 }
             }
         }
