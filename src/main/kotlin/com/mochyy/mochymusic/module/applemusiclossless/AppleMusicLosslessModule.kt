@@ -164,7 +164,7 @@ open class AppleMusicLosslessModule(
             id = KEY_WRAPPER_AUTH,
             label = "Wrapper Auth Token",
             kind = FieldKind.Text,
-            default = "1123",
+            default = "",
             hint = "Auth lock passcode for the wrapper server",
         ),
         ModuleField(
