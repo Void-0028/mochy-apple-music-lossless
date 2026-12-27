@@ -92,32 +92,13 @@ open class AppleMusicLosslessModule(
             ?: host.storage.get(key)?.takeIf { it.isNotBlank() }
             ?: fallback
 
-    override val signIn: SignInSpec? = if (isHead) {
-        SignInSpec(
-            startUrl = "https://music.apple.com/library/playlists",
-            origins = listOf("https://music.apple.com", "https://idmsa.apple.com", "https://authorize.music.apple.com", "https://www.apple.com"),
-            sessionOrigins = setOf("https://music.apple.com"),
-            desktopSite = false,
-            title = "Sign in to Apple Music",
-            subtitle = "Sign in with your Apple ID to capture your media-user-token automatically.",
-        )
-    } else null
+    override val signIn: SignInSpec? = null
 
-    override fun accountState(): AccountState {
-        if (!isHead) return super<SourceModule>.accountState()
-        val token = setting(KEY_MEDIA_USER_TOKEN).trim().ifEmpty { AppleTokenBridge.loadUserToken(host) }
-        return if (token.isNotEmpty()) AccountState.SignedIn("Apple Music Connected") else AccountState.SignedOut
-    }
+    override fun accountState(): AccountState = AccountState.SignedIn("Server Mode")
 
     override suspend fun verifyAccount(): AccountState {
         val cacheInfo = fetchCacheSummary()
-        if (!isHead) {
-            return AccountState.SignedIn(cacheInfo ?: "Ready")
-        }
-        val token = setting(KEY_MEDIA_USER_TOKEN).trim().ifEmpty { AppleTokenBridge.loadUserToken(host) }
-        if (token.isEmpty()) return AccountState.SignedOut
-        val label = if (cacheInfo != null) "Connected · $cacheInfo" else "Apple Music Connected"
-        return AccountState.SignedIn(label)
+        return AccountState.SignedIn(cacheInfo ?: "Server Ready")
     }
 
     private fun fetchCacheSummary(): String? {
@@ -181,10 +162,10 @@ open class AppleMusicLosslessModule(
         ),
         ModuleField(
             id = KEY_WRAPPER_AUTH,
-            label = "Wrapper Auth Token (Optional)",
+            label = "Wrapper Auth Token",
             kind = FieldKind.Text,
-            default = "",
-            hint = "Bearer token or API key if your wrapper requires authentication",
+            default = "1123",
+            hint = "Auth lock passcode for the wrapper server",
         ),
         ModuleField(
             id = KEY_MEDIA_USER_TOKEN,
