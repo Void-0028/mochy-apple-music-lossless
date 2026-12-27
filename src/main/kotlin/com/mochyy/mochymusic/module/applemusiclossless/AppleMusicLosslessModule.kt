@@ -82,7 +82,15 @@ open class AppleMusicLosslessModule(
         fieldValues = values
         if (::host.isInitialized) {
             values[KEY_MEDIA_USER_TOKEN]?.takeIf { it.isNotBlank() }?.let { AppleTokenBridge.saveUserToken(host, it) }
-            values[KEY_WRAPPER_AUTH]?.takeIf { it.isNotBlank() }?.let { AppleTokenBridge.saveWrapperAuth(host, it) }
+            if (values.containsKey(KEY_WRAPPER_AUTH)) {
+                val authVal = values[KEY_WRAPPER_AUTH].orEmpty().trim()
+                if (authVal.isNotEmpty()) {
+                    AppleTokenBridge.saveWrapperAuth(host, authVal)
+                } else if (isHead) {
+                    AppleTokenBridge.clearWrapperAuth(host)
+                    host.storage.set(KEY_WRAPPER_AUTH, null)
+                }
+            }
             values[KEY_WRAPPER_URL]?.takeIf { it.isNotBlank() }?.let { AppleTokenBridge.saveWrapperUrl(host, it) }
         }
     }
