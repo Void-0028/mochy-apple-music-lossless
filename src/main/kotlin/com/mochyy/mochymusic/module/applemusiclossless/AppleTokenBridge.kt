@@ -50,6 +50,11 @@ internal object AppleTokenBridge {
         writeDisk(host, "apple_shared_wrapper_auth.txt", wrapperAuth)
     }
 
+    fun clearWrapperAuth(host: ModuleHost) {
+        wrapperAuth = ""
+        runCatching { sharedFile(host, "apple_shared_wrapper_auth.txt").delete() }
+    }
+
     fun loadWrapperAuth(host: ModuleHost): String {
         if (wrapperAuth.isNotBlank()) return wrapperAuth
         val fromDisk = readDisk(host, "apple_shared_wrapper_auth.txt")
