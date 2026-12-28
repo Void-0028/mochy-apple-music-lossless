@@ -79,6 +79,7 @@ open class AppleMusicLosslessModule(
     }
 
     override fun onFields(values: Map<String, String>) {
+        val prevAuth = fieldValues[KEY_WRAPPER_AUTH].orEmpty().trim()
         fieldValues = values
         if (::host.isInitialized) {
             values[KEY_MEDIA_USER_TOKEN]?.takeIf { it.isNotBlank() }?.let { AppleTokenBridge.saveUserToken(host, it) }
@@ -86,7 +87,9 @@ open class AppleMusicLosslessModule(
                 val authVal = values[KEY_WRAPPER_AUTH].orEmpty().trim()
                 if (authVal.isNotEmpty()) {
                     AppleTokenBridge.saveWrapperAuth(host, authVal)
-                } else if (isHead) {
+                    host.storage.set(KEY_WRAPPER_AUTH, authVal)
+                } else if (isHead && prevAuth.isNotEmpty()) {
+                    // Only wipe when the user actively cleared a previously non-empty field (not on cold start)
                     AppleTokenBridge.clearWrapperAuth(host)
                     host.storage.set(KEY_WRAPPER_AUTH, null)
                 }
